@@ -16,7 +16,8 @@ struct EngineParams
     float highHz   = 20000.0f;  // upper edge; at or above 20 kHz the top is open
     float mix      = 1.0f;      // dry/wet, 0..1
     float outputDb = 0.0f;      // output trim
-    bool  bypassed = false;     // click-free, latency-compensated bypass
+    bool  delta    = false;     // output only what is added, without the dry signal
+    bool  bypassed = false;     // click-free, latency-compensated bypass; wins over delta
 };
 
 /** The Crème signal chain. No UI and no parameter objects: plain numbers in, audio out.

@@ -564,6 +564,22 @@ void Skin::drawGear (juce::Graphics& g, juce::Rectangle<float> area, juce::Colou
     g.fillPath (gear);
 }
 
+void Skin::drawDelta (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour) const
+{
+    const auto size = juce::jmin (area.getWidth(), area.getHeight());
+    const auto lineWidth = size * 0.1f;
+
+    // A triangle looks centred a little below the point its corners are equally far from.
+    const auto centre = area.getCentre().translated (0.0f, size * 0.05f);
+
+    // Drawn as a path, not as text: the embedded fonts have no Greek letters.
+    juce::Path triangle;
+    triangle.addPolygon (centre, 3, (size - lineWidth) * 0.5f);
+
+    g.setColour (colour);
+    g.strokePath (triangle, juce::PathStrokeType (lineWidth, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
 void Skin::drawCheckMark (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour) const
 {
     juce::Path tick;

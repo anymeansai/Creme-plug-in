@@ -45,8 +45,11 @@ def noise(count, amplitude, seed=1):
     return out
 
 
-def params(creme, low, high, mix=1.0, output_db=0.0, bypass=False):
-    return dict(creme=creme, lowHz=low, highHz=high, mix=mix, outputDb=output_db, bypass=bypass)
+def params(creme, low, high, mix=1.0, output_db=0.0, bypass=False, delta=False):
+    p = dict(creme=creme, lowHz=low, highHz=high, mix=mix, outputDb=output_db, bypass=bypass)
+    if delta:   # left out when off, so the cases without Delta read exactly as they always have
+        p['delta'] = True
+    return p
 
 
 def response_cases():
@@ -94,6 +97,11 @@ def waveform_cases():
         # Bypass switched in: the crossfade.
         waveform_case('bypass', 48000, 1, 2400, 0.25, params(1.0, 6000.0, 20000.0), 960, 2,
                       switch_at=960, second=params(1.0, 6000.0, 20000.0, bypass=True)),
+        # Delta switched in, with partial mix and output trim: the dry signal fades out smoothly.
+        waveform_case('deltaSwitch', 48000, 2, 2880, 0.25, params(0.8, 5000.0, 20000.0, 0.7, -2.0), 960, 2,
+                      switch_at=960, second=params(0.8, 5000.0, 20000.0, 0.7, -2.0, delta=True)),
+        # Delta on from the start, loud input: only the added signal, leveller working.
+        waveform_case('delta', 44100, 1, 4410, 0.5, params(1.0, 6000.0, 20000.0, 0.8, 3.0, delta=True), 3000, 2),
     ]
 
 

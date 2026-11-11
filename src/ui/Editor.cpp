@@ -19,13 +19,14 @@ namespace
     namespace layout
     {
         constexpr int padX = 24;                    // left and right margins of the panel
-        constexpr int headerCentreY = 40;           // logo, "Active" switch and settings button
+        constexpr int headerCentreY = 40;           // logo, Delta button, "Active" switch and settings button
         constexpr int controlsTop = 62;             // everything below here dims when bypassed
         constexpr int mainKnobCentreY = 190;
         constexpr int rangeTop = 330;
         constexpr int smallKnobCentreY = 489;
         constexpr int smallKnobSpacing = 160;       // between the centres of Mix and Output
-        constexpr int settingsButtonSize = 28;
+        constexpr int settingsButtonSize = 28;      // the Delta button is the same size
+        constexpr int deltaGap = 8;                 // between the Delta button and the "Active" label
 
         // The settings menu lives in a layer that overhangs the panel by this much. JUCE keeps
         // a menu inside its parent, shadow margin included; with the overhang the margin can
@@ -188,7 +189,8 @@ namespace
     {
     public:
         Content (ui::Skin& skinToUse, juce::AudioProcessorValueTreeState& state)
-            : activeSwitch (skinToUse, state),
+            : deltaButton (skinToUse, state),
+              activeSwitch (skinToUse, state),
               settingsButton (skinToUse),
               controls (skinToUse, state),
               skin (skinToUse)
@@ -196,10 +198,12 @@ namespace
             setOpaque (true);
             setSize (Editor::baseWidth, Editor::baseHeight);
 
+            deltaButton.setComponentID ("delta");
             activeSwitch.setComponentID ("active");
             settingsButton.setComponentID ("settings");
 
             addAndMakeVisible (controls);
+            addAndMakeVisible (deltaButton);
             addAndMakeVisible (activeSwitch);
             addAndMakeVisible (settingsButton);
 
@@ -243,6 +247,9 @@ namespace
             const auto switchWidth = activeSwitch.getIdealWidth();
             activeSwitch.setBounds (settingsButton.getX() - 2 - switchWidth, layout::headerCentreY - buttonSize / 2,
                                     switchWidth, buttonSize);
+
+            deltaButton.setBounds (activeSwitch.getX() - layout::deltaGap - buttonSize, layout::headerCentreY - buttonSize / 2,
+                                   buttonSize, buttonSize);
         }
 
         /** Call after the skin's theme has changed: the type, and so the layout, may differ. */
@@ -252,6 +259,7 @@ namespace
             repaint();
         }
 
+        ui::DeltaButton deltaButton;
         ui::ActiveSwitch activeSwitch;
         ui::SettingsButton settingsButton;
         Controls controls;

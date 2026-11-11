@@ -10,6 +10,7 @@ A high-frequency "air" enhancer plug-in (VST3). One big knob adds open, smooth t
 | **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the band that is enhanced. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. |
 | **Mix** | Blends the processed signal with the dry signal. |
 | **Output** | Output trim, −24 to +12 dB. |
+| **Delta (Δ)** | Plays only what Crème adds, without the dry signal, so you can hear exactly what it is doing. Mix and Output still apply. |
 | **Active** | Click-free bypass. |
 | **Settings (gear)** | Look (Crème Brûlée, Whipped, Espresso) and window size. Both are remembered for every instance. |
 

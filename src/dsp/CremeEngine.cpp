@@ -13,8 +13,10 @@
 //                                   equal signals
 //   c   = leveller (air)            a slow, channel-linked gain on the added signal only: unity
 //                                   below its knee, it eases the lift on loud, bright events
-//   y   = (x + mix * c * air) * outputGain
-//   out = raised-cosine crossfade between y and x when bypass changes
+//   y   = (dry * x + mix * c * air) * outputGain
+//                                   dry is 1, or 0 in Delta mode, where only what is added is
+//                                   heard; it is smoothed like the mix and the output gain
+//   out = raised-cosine crossfade between y and x when bypass changes, also in Delta mode
 //
 // S1 is a Butterworth high shelf at the low edge. S2 and S3 together are a Butterworth band
 // shelf between the two edges. The lift moves from S1 to S2/S3 as the high edge comes down
@@ -64,8 +66,9 @@ namespace
 
     constexpr int numSections = 3;
     constexpr int mixIndex    = 4 * numSections;         // g, k, alpha, beta for each section,
-    constexpr int gainIndex   = mixIndex + 1;            // then the mix and the output gain
-    constexpr int numCoefs    = gainIndex + 1;
+    constexpr int gainIndex   = mixIndex + 1;            // then the mix, the output gain
+    constexpr int dryIndex    = gainIndex + 1;           // and the level of the dry signal
+    constexpr int numCoefs    = dryIndex + 1;
 
     inline bool same (double a, double b) noexcept  { return juce::exactlyEqual (a, b); }
     inline bool same (float a, float b) noexcept    { return juce::exactlyEqual (a, b); }
@@ -428,12 +431,13 @@ private:
         closed.target     = closure (std::min (high, highMaxHz * rangeScale) / rangeScale);
         mix.target        = juce::jlimit (0.0, 1.0, finiteOr (p.mix, 1.0));
         outputGain.target = std::pow (10.0, juce::jlimit (-120.0, 24.0, finiteOr (p.outputDb, 0.0)) / 20.0);
+        dryLevel.target   = p.delta ? 0.0 : 1.0;
         bypassTarget      = p.bypassed ? 1.0 : 0.0;
     }
 
     void snapToTargets() noexcept
     {
-        for (auto* s : { &amount, &lowLog2, &highLog2, &closed, &mix, &outputGain })
+        for (auto* s : { &amount, &lowLog2, &highLog2, &closed, &mix, &outputGain, &dryLevel })
             s->snap();
 
         bypassPosition = bypassTarget;
@@ -484,6 +488,7 @@ private:
 
         out[mixIndex] = static_cast<float> (mix.b);
         out[gainIndex] = static_cast<float> (outputGain.b);
+        out[dryIndex] = static_cast<float> (dryLevel.b);
     }
 
     /** Runs once every ticksEvery samples. */
@@ -525,12 +530,12 @@ private:
         // Parameter smoothing; the sections are redesigned only while something is moving.
         auto moving = false;
 
-        for (auto* s : { &amount, &lowLog2, &highLog2, &closed, &mix, &outputGain })
+        for (auto* s : { &amount, &lowLog2, &highLog2, &closed, &mix, &outputGain, &dryLevel })
             moving = moving || ! s->settled();
 
         if (moving)
         {
-            for (auto* s : { &amount, &lowLog2, &highLog2, &closed, &mix, &outputGain })
+            for (auto* s : { &amount, &lowLog2, &highLog2, &closed, &mix, &outputGain, &dryLevel })
                 s->tick (smoothingCoef);
 
             computeCoefs (target);
@@ -690,7 +695,7 @@ private:
             levelGain[j] = levelCurrent;
         }
 
-        // y = (x + mix * c * air) * gain, then the bypass crossfade.
+        // y = (dry * x + mix * c * air) * gain, then the bypass crossfade.
         const auto fading = ! same (bypassPosition, bypassTarget);
         const auto fullyBypassed = ! fading && bypassPosition >= 1.0;
         auto position = bypassPosition;
@@ -708,7 +713,12 @@ private:
             {
                 const auto mixNow = ramping ? ramp[static_cast<size_t> (mixIndex) * perTick + j] : current[mixIndex];
                 const auto gainNow = ramping ? ramp[static_cast<size_t> (gainIndex) * perTick + j] : current[gainIndex];
-                auto y = (x[j] + mixNow * levelGain[j] * added[j]) * gainNow;
+                const auto dryNow = ramping ? ramp[static_cast<size_t> (dryIndex) * perTick + j] : current[dryIndex];
+
+                // The added signal is written first. Where the compiler fuses a multiply into
+                // this sum (clang does on ARM) it then takes that one, and dry * x is left
+                // exact: x itself while dry is 1.
+                auto y = (mixNow * levelGain[j] * added[j] + dryNow * x[j]) * gainNow;
 
                 if (fading)
                 {
@@ -733,7 +743,7 @@ private:
     int numChannels = 2, ticksEvery = 32, countdown = 0;
 
     SectionDesigner designer;
-    Smoother amount, lowLog2, highLog2, closed, mix, outputGain;
+    Smoother amount, lowLog2, highLog2, closed, mix, outputGain, dryLevel;
     double smoothingCoef = 0.0;
     bool snapNextParams = true;
 

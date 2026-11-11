@@ -10,7 +10,7 @@ Self-contained reference implementation (numpy + scipy only).
     x       float array, shape (channels, samples)   (a 1-D array is treated as mono)
     sr      sample rate in Hz (44.1 k .. 192 k)
     params  dict:  creme (0..1), lowHz, highHz, mix (0..1), outputDb
-            optional: bypass (bool)
+            optional: bypass (bool), delta (bool: output only what is added, without the dry signal)
 
 LATENCY: 0 samples at every sample rate (LATENCY_SAMPLES).  The dry path needs no delay.
 
@@ -23,8 +23,11 @@ The chain (zero latency, minimum phase, everything in parallel with the dry sign
     c     = leveller(air)               slow, channel-linked, feed-forward soft 2:1 "air leveller"
                                         acting on the ADDED signal only (c = 1 below its knee,
                                         0.5 <= c <= 1 always)
-    y     = (x + mix * c * air) * outGain
-    out   = raised-cosine bypass crossfade (15 ms) between y and x
+    y     = (dry * x + mix * c * air) * outGain
+                                        dry = 1 normally, 0 in Delta mode (only the added signal is
+                                        heard); smoothed like mix and outGain, so Delta switches
+                                        without a click.  With dry = 1 this is (x + mix*c*air)*outGain
+    out   = raised-cosine bypass crossfade (15 ms) between y and x (bypass wins over Delta)
 
 S1            : 2nd-order Butterworth high shelf, gain G*(1-t) dB, midpoint at lowHz
 S2 * S3       : 4th-order Butterworth band shelf, gain G*t dB, midpoints at lowHz and highHz
@@ -326,13 +329,15 @@ class Engine:
         self.K = max(1, int(round(self.sr / CTRL_HZ)))
         self.designer = SectionDesigner(self.sr)
         self.sm_coef = 1.0 - math.exp(-self.K / (SMOOTH_TAU * self.sr))
-        # parameter smoothers (value domains: amount 0..1, log2 Hz, closure 0..1, mix 0..1, linear gain)
+        # parameter smoothers (value domains: amount 0..1, log2 Hz, closure 0..1, mix 0..1, linear gain,
+        # dry level 0 or 1)
         self.s_amt = _Smooth2(0.4, 1e-6)
         self.s_lo = _Smooth2(math.log2(6000.0), 1e-6)
         self.s_hi = _Smooth2(math.log2(20000.0), 1e-6)
         self.s_t = _Smooth2(0.0, 1e-6)            # closure amount, smoothed on its own
         self.s_mix = _Smooth2(1.0, 1e-6)
         self.s_out = _Smooth2(1.0, 1e-7)          # output gain, smoothed as a LINEAR gain
+        self.s_dry = _Smooth2(1.0, 1e-6)          # level of the dry signal: 1, or 0 in Delta mode
         self.bypass_target = 0.0
         self.bypass_pos = 0.0
         self.bypass_step = 1.0 / max(1.0, BYPASS_MS * 0.001 * self.sr)
@@ -348,8 +353,9 @@ class Engine:
         lo, hi = constrain_range(params.get('lowHz', 6000.0), params.get('highHz', 20000.0))
         vals = (min(max(float(params.get('creme', 0.4)), 0.0), 1.0), math.log2(lo), math.log2(hi),
                 closure(hi),
-                min(max(float(params.get('mix', 1.0)), 0.0), 1.0), 10.0 ** (float(params.get('outputDb', 0.0)) / 20.0))
-        for s, v in zip((self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out), vals):
+                min(max(float(params.get('mix', 1.0)), 0.0), 1.0), 10.0 ** (float(params.get('outputDb', 0.0)) / 20.0),
+                0.0 if params.get('delta', False) else 1.0)
+        for s, v in zip((self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out, self.s_dry), vals):
             if snap:
                 s.snap(v)
             else:
@@ -381,7 +387,7 @@ class Engine:
         flat = []
         for d in secs:
             flat += [d['g'], d['k'], d['alpha'], d['beta']]
-        flat += [self.s_mix.b, self.s_out.b]
+        flat += [self.s_mix.b, self.s_out.b, self.s_dry.b]
         return flat
 
     def _load_coefs(self, first=False):
@@ -402,7 +408,7 @@ class Engine:
             self.cur = list(self.tgt)
             self.inc = [0.0] * len(self.cur)
             self.ramping = False
-        smoothers = (self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out)
+        smoothers = (self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out, self.s_dry)
         if any(s.moving() or s.a != s.target for s in smoothers):
             for s in smoothers:
                 s.tick(self.sm_coef)
@@ -453,6 +459,7 @@ class Engine:
                 self.min_c = c
             mix = cur[12]
             og = cur[13]
+            dry = cur[14]
             # bypass crossfade position (raised cosine)
             if self.bypass_pos != self.bypass_target:
                 d = self.bypass_step if self.bypass_target > self.bypass_pos else -self.bypass_step
@@ -481,7 +488,7 @@ class Engine:
                 self.wx1[ch] = air
                 self.wy1[ch] = wv
                 psum += wv * wv
-                y = r32((xi + mix * c * air) * og)
+                y = r32((dry * xi + mix * c * air) * og)
                 if bm >= 1.0:
                     y = xi                      # fully bypassed: bit-exact dry
                 elif bm > 0.0:
@@ -502,6 +509,7 @@ def _process_static(x, sr, params):
     creme = min(max(float(params.get('creme', 0.4)), 0.0), 1.0)
     mix = min(max(float(params.get('mix', 1.0)), 0.0), 1.0)
     og = 10.0 ** (float(params.get('outputDb', 0.0)) / 20.0)
+    dry = 0.0 if params.get('delta', False) else 1.0
     designer = SectionDesigner(sr)
     secs = design_all(designer, G_MAX_DB * creme, lo, hi)
     K = max(1, int(round(sr / CTRL_HZ)))
@@ -539,7 +547,7 @@ def _process_static(x, sr, params):
     j = idx // K
     frac = (idx % K + 1) / K
     c = c_t[j] + (c_t[j + 1] - c_t[j]) * frac
-    y = (x + mix * c * air) * og
+    y = (dry * x + mix * c * air) * og
     return y, dict(min_c=float(np.min(c)) if n else 1.0, c=c, air=air)
 
 

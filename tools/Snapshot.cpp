@@ -7,12 +7,13 @@
 //   creme-<look>.png            a representative state, window at 100 %
 //   creme-<look>-default.png    every parameter at its default
 //   creme-<look>-bypassed.png   the representative state, bypassed
+//   creme-<look>-delta.png      the representative state with Delta on
 //   creme-<look>-menu.png       with the settings menu open
 //   creme-<look>-edit.png       while a value is being typed
 //   creme-<look>-150.png        window at 150 %, one image pixel per logical pixel
 //   creme-<look>-75.png         window at 75 %, one image pixel per logical pixel
 //
-// The first five are rendered at <pixel-scale> image pixels per logical pixel
+// The first six are rendered at <pixel-scale> image pixels per logical pixel
 // (default 2, i.e. as on a HiDPI display).
 //
 // On Linux run it under a virtual display:  xvfb-run -a CremeSnapshot out
@@ -75,20 +76,22 @@ void setParameterToDefault (juce::AudioProcessorValueTreeState& state, const cha
 }
 
 /** A representative, non-default state so every control shows a value. */
-void setRepresentativeState (juce::AudioProcessorValueTreeState& state, bool bypassed)
+void setRepresentativeState (juce::AudioProcessorValueTreeState& state, bool bypassed, bool delta = false)
 {
     setParameter (state, creme::params::id::creme, 65.0f);
     setParameter (state, creme::params::id::lowFreq, 5000.0f);
     setParameter (state, creme::params::id::highFreq, 16000.0f);
     setParameter (state, creme::params::id::mix, 100.0f);
     setParameter (state, creme::params::id::output, -1.5f);
+    setParameter (state, creme::params::id::delta, delta ? 1.0f : 0.0f);
     setParameter (state, creme::params::id::bypass, bypassed ? 1.0f : 0.0f);
 }
 
 void setDefaultState (juce::AudioProcessorValueTreeState& state)
 {
     for (const auto* id : { creme::params::id::creme, creme::params::id::lowFreq, creme::params::id::highFreq,
-                            creme::params::id::mix, creme::params::id::output, creme::params::id::bypass })
+                            creme::params::id::mix, creme::params::id::output, creme::params::id::delta,
+                            creme::params::id::bypass })
         setParameterToDefault (state, id);
 }
 
@@ -173,6 +176,10 @@ int main (int argc, char* argv[])
             setRepresentativeState (host.state, true);
             pump (50);
             save (base + "-bypassed", pixelScale);
+
+            setRepresentativeState (host.state, false, true);
+            pump (50);
+            save (base + "-delta", pixelScale);
 
             setRepresentativeState (host.state, false);
             pump (50);

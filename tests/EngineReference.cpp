@@ -28,6 +28,7 @@ creme::EngineParams paramsFrom (const juce::var& v)
     p.highHz   = static_cast<float> (static_cast<double> (v["highHz"]));
     p.mix      = v.hasProperty ("mix") ? static_cast<float> (static_cast<double> (v["mix"])) : 1.0f;
     p.outputDb = v.hasProperty ("outputDb") ? static_cast<float> (static_cast<double> (v["outputDb"])) : 0.0f;
+    p.delta    = v.hasProperty ("delta") && static_cast<bool> (v["delta"]);
     p.bypassed = v.hasProperty ("bypass") && static_cast<bool> (v["bypass"]);
     return p;
 }

@@ -51,6 +51,30 @@ private:
 };
 
 //==============================================================================
+/** The small delta that switches the "delta" parameter: on, only what the effect adds is heard.
+
+    Off, it is as quiet as the gear; on, it is lit in the look's accent colour.
+*/
+class DeltaButton final : public juce::Button
+{
+public:
+    DeltaButton (Skin&, juce::AudioProcessorValueTreeState&);
+
+    void paintButton (juce::Graphics&, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+    void focusGained (FocusChangeType) override;
+    void focusLost (FocusChangeType) override;
+
+private:
+    Skin& skin;
+    bool focusFromKeyboard = false;
+
+    // Destroyed first, so that no parameter callback can arrive during destruction.
+    std::unique_ptr<juce::ParameterAttachment> attachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeltaButton)
+};
+
+//==============================================================================
 /** The small gear that opens the settings menu. */
 class SettingsButton final : public juce::Button
 {

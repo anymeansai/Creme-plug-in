@@ -101,6 +101,12 @@ public:
     void drawSwitch (juce::Graphics&, juce::Rectangle<float> area, float position, bool showFocus) const;
 
     void drawGear (juce::Graphics&, juce::Rectangle<float> area, juce::Colour) const;
+
+    /** A capital delta: the outline of an equilateral triangle standing on its base, sized to
+        the area and placed so that it looks centred in it, alone or inside a circle.
+    */
+    void drawDelta (juce::Graphics&, juce::Rectangle<float> area, juce::Colour) const;
+
     void drawCheckMark (juce::Graphics&, juce::Rectangle<float> area, juce::Colour) const;
     void drawMenuBackground (juce::Graphics&, juce::Rectangle<float> window) const;
     void drawResizeGrip (juce::Graphics&, juce::Rectangle<float> area, bool emphasised) const;

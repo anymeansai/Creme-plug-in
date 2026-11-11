@@ -25,10 +25,11 @@ Processor::Processor()
     highFreqValue = state.getRawParameterValue (params::id::highFreq);
     mixValue      = state.getRawParameterValue (params::id::mix);
     outputValue   = state.getRawParameterValue (params::id::output);
+    deltaValue    = state.getRawParameterValue (params::id::delta);
     bypassParam   = dynamic_cast<juce::AudioParameterBool*> (state.getParameter (params::id::bypass));
 
     jassert (cremeValue != nullptr && lowFreqValue != nullptr && highFreqValue != nullptr
-             && mixValue != nullptr && outputValue != nullptr && bypassParam != nullptr);
+             && mixValue != nullptr && outputValue != nullptr && deltaValue != nullptr && bypassParam != nullptr);
 }
 
 Processor::~Processor() = default;
@@ -70,6 +71,7 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass) noex
     p.highHz   = range.highHz;
     p.mix      = mixValue->load (std::memory_order_relaxed) / params::mixMax;
     p.outputDb = outputValue->load (std::memory_order_relaxed);
+    p.delta    = deltaValue->load (std::memory_order_relaxed) >= 0.5f;
     p.bypassed = forceBypass || bypassParam->get();
 
     engine.setParams (p);
