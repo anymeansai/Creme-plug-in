@@ -1,0 +1,102 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-14
+            cmake_args: '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
+            pluginval_zip: pluginval_macOS.zip
+            pluginval_bin: pluginval.app/Contents/MacOS/pluginval
+          - name: Windows
+            os: windows-2022
+            cmake_args: ''
+            pluginval_zip: pluginval_Windows.zip
+            pluginval_bin: pluginval.exe
+          - name: Linux
+            os: ubuntu-22.04
+            cmake_args: ''
+            pluginval_zip: pluginval_Linux.zip
+            pluginval_bin: pluginval
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libfreetype6-dev libfontconfig1-dev xvfb
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${{ matrix.cmake_args }}"
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4
+
+      - name: DSP tests
+        shell: bash
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Validate with pluginval
+        shell: bash
+        run: |
+          curl -sSL --retry 3 -o pluginval.zip \
+            "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/${{ matrix.pluginval_zip }}"
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z x -y pluginval.zip > /dev/null; else unzip -oq pluginval.zip; fi
+          plugin="build/Creme_artefacts/Release/VST3/Creme.vst3"
+          args=(--strictness-level 10 --validate-in-process --output-dir pluginval-logs --validate "$plugin")
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a "./${{ matrix.pluginval_bin }}" "${args[@]}"
+          else
+            "./${{ matrix.pluginval_bin }}" "${args[@]}"
+          fi
+
+      - name: Upload pluginval logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluginval-logs-${{ matrix.name }}
+          path: pluginval-logs
+          if-no-files-found: ignore
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          cd build/Creme_artefacts/Release/VST3
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            ditto -c -k --keepParent Creme.vst3 "$GITHUB_WORKSPACE/dist/Creme-VST3-macOS.zip"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "$GITHUB_WORKSPACE/dist/Creme-VST3-Windows.zip" Creme.vst3 > /dev/null
+          else
+            zip -qry "$GITHUB_WORKSPACE/dist/Creme-VST3-Linux.zip" Creme.vst3
+          fi
+
+      - name: Upload plug-in
+        uses: actions/upload-artifact@v4
+        with:
+          name: Creme-VST3-${{ matrix.name }}
+          path: dist/*.zip
+          if-no-files-found: error

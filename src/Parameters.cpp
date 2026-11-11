@@ -1,0 +1,108 @@
+#include "Parameters.h"
+
+#include <cmath>
+
+namespace creme::params
+{
+namespace
+{
+    constexpr int versionHint = 1;
+
+    juce::ParameterID pid (const char* identifier) { return { identifier, versionHint }; }
+
+    /** A logarithmic range: equal knob travel per octave. */
+    juce::NormalisableRange<float> logRange (float minHz, float maxHz)
+    {
+        const auto ratio = maxHz / minHz;
+
+        return { minHz, maxHz,
+                 [ratio] (float start, float, float t)     { return start * std::pow (ratio, t); },
+                 [ratio] (float start, float, float value) { return std::log (value / start) / std::log (ratio); },
+                 [] (float start, float end, float value)
+                 {
+                     // Snap to 3 significant figures so automation values read cleanly.
+                     const auto clamped = juce::jlimit (start, end, value);
+                     const auto magnitude = std::pow (10.0f, std::floor (std::log10 (clamped)) - 2.0f);
+                     return juce::jlimit (start, end, std::round (clamped / magnitude) * magnitude);
+                 } };
+    }
+
+    juce::String percentText (float value, int)        { return juce::String (juce::roundToInt (value)) + " %"; }
+    float percentValue (const juce::String& text)      { return text.retainCharacters ("0123456789.-").getFloatValue(); }
+
+    juce::String decibelText (float value, int)
+    {
+        const auto rounded = std::round (value * 10.0f) / 10.0f;
+        return (rounded > 0.0f ? "+" : "") + juce::String (rounded, 1) + " dB";
+    }
+
+    float decibelValue (const juce::String& text)      { return text.retainCharacters ("0123456789.-").getFloatValue(); }
+}
+
+juce::String formatFrequency (float hz)
+{
+    if (hz < 1000.0f)
+        return juce::String (juce::roundToInt (hz)) + " Hz";
+
+    const auto khz = hz / 1000.0f;
+    return (khz < 9.95f ? juce::String (khz, 1) : juce::String (juce::roundToInt (khz))) + " kHz";
+}
+
+float parseFrequency (const juce::String& text)
+{
+    const auto lower = text.trim().toLowerCase();
+    const auto number = lower.retainCharacters ("0123456789.").getFloatValue();
+    return lower.containsChar ('k') ? number * 1000.0f : number;
+}
+
+FrequencyRange constrainRange (float lowHz, float highHz) noexcept
+{
+    const auto low  = juce::jlimit (lowFreqMin, lowFreqMax, lowHz);
+    const auto high = juce::jlimit (juce::jmax (highFreqMin, low * minRangeRatio), highFreqMax, highHz);
+    return { low, high };
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+{
+    using Float = juce::AudioParameterFloat;
+    using Attributes = juce::AudioParameterFloatAttributes;
+
+    const auto frequencyAttributes = Attributes()
+                                         .withStringFromValueFunction ([] (float v, int) { return formatFrequency (v); })
+                                         .withValueFromStringFunction ([] (const juce::String& t) { return parseFrequency (t); });
+
+    const auto percentAttributes = Attributes()
+                                       .withStringFromValueFunction (percentText)
+                                       .withValueFromStringFunction (percentValue);
+
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+
+    layout.add (std::make_unique<Float> (pid (id::creme), juce::String::fromUTF8 ("Cr\xc3\xa8me"),
+                                         juce::NormalisableRange<float> (cremeMin, cremeMax, 0.1f),
+                                         cremeDefault, percentAttributes));
+
+    layout.add (std::make_unique<Float> (pid (id::lowFreq), "Range Low",
+                                         logRange (lowFreqMin, lowFreqMax),
+                                         lowFreqDefault, frequencyAttributes));
+
+    layout.add (std::make_unique<Float> (pid (id::highFreq), "Range High",
+                                         logRange (highFreqMin, highFreqMax),
+                                         highFreqDefault, frequencyAttributes));
+
+    layout.add (std::make_unique<Float> (pid (id::mix), "Mix",
+                                         juce::NormalisableRange<float> (mixMin, mixMax, 0.1f),
+                                         mixDefault, percentAttributes));
+
+    layout.add (std::make_unique<Float> (pid (id::output), "Output",
+                                         juce::NormalisableRange<float> (outputMin, outputMax, 0.1f),
+                                         outputDefault,
+                                         Attributes()
+                                             .withStringFromValueFunction (decibelText)
+                                             .withValueFromStringFunction (decibelValue)));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (pid (id::bypass), "Bypass", false));
+
+    return layout;
+}
+
+} // namespace creme::params

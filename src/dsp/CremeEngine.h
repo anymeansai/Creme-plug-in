@@ -1,0 +1,57 @@
+#pragma once
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_dsp/juce_dsp.h>
+
+#include <memory>
+
+namespace creme
+{
+
+/** Everything the engine needs to know for one block, in plain units. */
+struct EngineParams
+{
+    float creme    = 0.4f;      // main amount, 0..1
+    float lowHz    = 6000.0f;   // lower edge of the enhanced band
+    float highHz   = 20000.0f;  // upper edge; at or above 20 kHz the top is open
+    float mix      = 1.0f;      // dry/wet, 0..1
+    float outputDb = 0.0f;      // output trim
+    bool  bypassed = false;     // click-free, latency-compensated bypass
+};
+
+/** The Crème signal chain. No UI and no parameter objects: plain numbers in, audio out.
+
+    Threading: prepare() and reset() are called while audio is stopped;
+    setParams() and process() are called from the audio thread and never
+    allocate, lock or block.
+*/
+class Engine
+{
+public:
+    Engine();
+    ~Engine();
+
+    /** Allocates everything for the given configuration. Call before process(). */
+    void prepare (double sampleRate, int maxBlockSize, int numChannels);
+
+    /** Clears all filter, delay and smoothing state. */
+    void reset() noexcept;
+
+    /** Sets the targets for the next block. Changes are smoothed internally. */
+    void setParams (const EngineParams& newParams) noexcept;
+
+    /** Processes the buffer in place. Handles 1 or 2 channels and any block
+        size from 0 up to the prepared maximum. */
+    void process (juce::AudioBuffer<float>& buffer) noexcept;
+
+    /** Constant latency in samples at the prepared sample rate. */
+    int getLatencySamples() const noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Engine)
+};
+
+} // namespace creme
