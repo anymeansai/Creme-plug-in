@@ -38,10 +38,11 @@ inline constexpr float outputMin = -24.0f, outputMax = 12.0f, outputDefault = 0.
 /** Builds the parameter layout used by the processor's AudioProcessorValueTreeState. */
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
-/** Formats a frequency for display, e.g. "850 Hz", "6.0 kHz", "20 kHz". */
+/** Formats a frequency for display, e.g. "850 Hz", "6.0 kHz", "12.5 kHz", "20 kHz". */
 juce::String formatFrequency (float hz);
 
-/** Parses text such as "6k", "6.5 kHz", "850" or "850 Hz" into Hz. */
+/** Parses text such as "6k", "6.5 kHz", "6,5 kHz", "6500" or "850 Hz" into Hz.
+    A number below 100 with no unit is taken as kHz: "8" means 8 kHz. */
 float parseFrequency (const juce::String& text);
 
 /** Returns the pair with highHz >= lowHz * minRangeRatio, both clamped to their ranges.

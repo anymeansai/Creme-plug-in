@@ -59,6 +59,20 @@ jobs:
         shell: bash
         run: ctest --test-dir build -C Release --output-on-failure
 
+      # The macOS build is universal but the runner is Apple Silicon, so the tests above ran
+      # the arm64 half only. Run them again on the Intel half under Rosetta.
+      - name: DSP tests on the Intel half (Rosetta)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          tests=$(find build -type f -name CremeTests | head -n 1)
+          test -n "$tests"
+          if arch -x86_64 /usr/bin/true 2> /dev/null; then
+            arch -x86_64 "$tests"
+          else
+            echo "::warning::Rosetta is not available on this runner; the Intel half was not tested."
+          fi
+
       - name: Validate with pluginval
         shell: bash
         run: |

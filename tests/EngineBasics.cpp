@@ -292,8 +292,10 @@ CREME_TEST (survivesHostileInput)
             engine.setParams (params);
             engine.process (buffer);
 
+            // Never more than the lift (11 dB) and some transient headroom above the input:
+            // the square and the quiet passes peak at 0 dBFS or less, the overs at +24 dBFS.
             CHECK (allFinite (buffer));
-            CHECK_LESS (test::peakDb (buffer.getReadPointer (0), 512), 60.0);
+            CHECK_LESS (test::peakDb (buffer.getReadPointer (0), 512), pass < 30 ? 15.0 : 39.0);
         }
 
         // After the abuse, silence in must decay to silence out.
@@ -339,4 +341,142 @@ CREME_TEST (zeroLengthBlockIsHarmless)
     engine.process (empty);
 
     CHECK (true);
+}
+
+CREME_TEST (bypassBecomesExactMidStream)
+{
+    // Switched in while audio runs, bypass must end up as the input bit for bit, at every
+    // sample rate and block size, and stay that way.
+    for (const auto sampleRate : sampleRates)
+    {
+        for (const auto blockSize : { 512, 64, 441 })
+        {
+            auto params = defaults();
+            params.creme = 1.0f;
+            params.outputDb = 12.0f;
+
+            creme::Engine engine;
+            engine.prepare (sampleRate, 512, 2);
+
+            const auto total = static_cast<int> (sampleRate);
+            const auto switchAt = (total / 4 / blockSize) * blockSize;
+            const auto input = noise (total, 0.25);
+            auto buffer = test::toBuffer (input, 2);
+
+            for (int start = 0; start < total; start += blockSize)
+            {
+                params.bypassed = start >= switchAt;
+                juce::AudioBuffer<float> view (buffer.getArrayOfWritePointers(), 2, start, std::min (blockSize, total - start));
+                engine.setParams (params);
+                engine.process (view);
+            }
+
+            // The fade lasts 15 ms; allow 20.
+            int different = 0;
+
+            for (int i = switchAt + static_cast<int> (0.02 * sampleRate); i < total; ++i)
+                if (! juce::exactlyEqual (buffer.getSample (0, i), input[static_cast<size_t> (i)])
+                    || ! juce::exactlyEqual (buffer.getSample (1, i), input[static_cast<size_t> (i)]))
+                    ++different;
+
+            CHECK_MSG (different == 0, sampleRate << " Hz, blocks of " << blockSize << ": " << different
+                                                  << " samples differ from the input while bypassed");
+        }
+    }
+}
+
+CREME_TEST (channelsAreSeparateButLevelledTogether)
+{
+    auto params = defaults();
+    params.creme = 1.0f;
+
+    const auto prepareAndRun = [&] (juce::AudioBuffer<float>& buffer)
+    {
+        creme::Engine engine;
+        engine.prepare (48000.0, 512, buffer.getNumChannels());
+        test::processInBlocks (engine, buffer, params, 512);
+    };
+
+    // 1. Quiet, unrelated signals left and right (the leveller is idle): each side is
+    //    exactly what a mono engine makes of it. Nothing leaks across.
+    {
+        const auto left = noise (9600, 0.01, 3), right = noise (9600, 0.01, 4);
+        auto stereo = test::toStereo (left, right);
+        auto monoLeft = test::toBuffer (left, 1), monoRight = test::toBuffer (right, 1);
+        prepareAndRun (stereo);
+        prepareAndRun (monoLeft);
+        prepareAndRun (monoRight);
+
+        CHECK_LESS (test::largestDifference (stereo, 0, monoLeft, 0), 1.0e-9);
+        CHECK_LESS (test::largestDifference (stereo, 1, monoRight, 0), 1.0e-9);
+    }
+
+    // 2. A loud left and a silent right: the right stays silent.
+    const auto loud = noise (9600, 0.9, 5);
+    const std::vector<float> silent (9600, 0.0f);
+    auto leftOnly = test::toStereo (loud, silent);
+    prepareAndRun (leftOnly);
+    CHECK_LESS (test::peakDb (leftOnly.getReadPointer (1), 9600), -199.0);   // exact zeros read as -200
+
+    // 3. The leveller listens to both sides alike: the same loud signal on the right only
+    //    is treated exactly as it was on the left only.
+    auto rightOnly = test::toStereo (silent, loud);
+    prepareAndRun (rightOnly);
+    CHECK_LESS (test::largestDifference (leftOnly, 0, rightOnly, 1), 1.0e-9);
+
+    // ...and it is working: the loud signal gets less lift than a mono engine without
+    // the other (silent) channel would give it. Half the mean power is 3 dB less level.
+    auto mono = test::toBuffer (loud, 1);
+    prepareAndRun (mono);
+    CHECK_GREATER (test::largestDifference (leftOnly, 0, mono, 0, 4800), 1.0e-3);
+}
+
+CREME_TEST (resetGivesAFreshEngine)
+{
+    auto first = defaults();
+    first.creme = 1.0f;
+    first.lowHz = 2000.0f;
+    first.highHz = 9000.0f;
+    first.outputDb = 6.0f;
+
+    auto second = defaults();
+    second.creme = 0.6f;
+    second.mix = 0.5f;
+
+    const auto input = noise (9600, 0.9, 9);
+
+    // A used engine after reset() behaves exactly like a new one: no leftover filter or
+    // leveller state, and the new settings apply from the first sample without a glide.
+    {
+        creme::Engine used;
+        used.prepare (48000.0, 512, 2);
+        auto warmUp = test::toBuffer (noise (9600, 0.9), 2);
+        test::processInBlocks (used, warmUp, first, 512);
+        used.reset();
+
+        creme::Engine fresh;
+        fresh.prepare (48000.0, 512, 2);
+
+        auto a = test::toBuffer (input, 2), b = test::toBuffer (input, 2);
+        test::processInBlocks (used, a, second, 512);
+        test::processInBlocks (fresh, b, second, 512);
+        CHECK_LESS (test::largestDifference (a, 0, b, 0), 1.0e-12);
+    }
+
+    // The same after prepare() with another sample rate and channel count.
+    {
+        creme::Engine used;
+        used.prepare (48000.0, 512, 2);
+        auto warmUp = test::toBuffer (noise (9600, 0.9), 2);
+        test::processInBlocks (used, warmUp, first, 512);
+        used.prepare (96000.0, 256, 1);
+
+        creme::Engine fresh;
+        fresh.prepare (96000.0, 256, 1);
+
+        auto a = test::toBuffer (input, 1), b = test::toBuffer (input, 1);
+        test::processInBlocks (used, a, second, 256);
+        test::processInBlocks (fresh, b, second, 256);
+        CHECK_LESS (test::largestDifference (a, 0, b, 0), 1.0e-12);
+    }
 }

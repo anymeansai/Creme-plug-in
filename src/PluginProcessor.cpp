@@ -3,6 +3,8 @@
 #include "Parameters.h"
 #include "ui/Editor.h"
 
+#include <cmath>
+
 namespace creme
 {
 namespace
@@ -102,8 +104,18 @@ void Processor::getStateInformation (juce::MemoryBlock& destData)
 void Processor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (const auto xml = getXmlFromBinary (data, sizeInBytes))
-        if (xml->hasTagName (state.state.getType()))
-            state.replaceState (juce::ValueTree::fromXml (*xml));
+    {
+        if (! xml->hasTagName (state.state.getType()))
+            return;
+
+        // A damaged state must not plant a NaN in a parameter, where it would be shown to
+        // the host and saved again. A parameter without a value loads at its default.
+        for (auto* child : xml->getChildIterator())
+            if (child->hasAttribute ("value") && ! std::isfinite (child->getDoubleAttribute ("value")))
+                child->removeAttribute ("value");
+
+        state.replaceState (juce::ValueTree::fromXml (*xml));
+    }
 }
 
 } // namespace creme

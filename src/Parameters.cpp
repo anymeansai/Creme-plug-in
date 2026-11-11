@@ -27,8 +27,25 @@ namespace
                  } };
     }
 
-    juce::String percentText (float value, int)        { return juce::String (juce::roundToInt (value)) + " %"; }
-    float percentValue (const juce::String& text)      { return text.retainCharacters ("0123456789.-").getFloatValue(); }
+    /** The number in a piece of typed text. Accepts a decimal comma and a true minus sign,
+        and ignores units and anything else around the number. */
+    float numberIn (const juce::String& text)
+    {
+        return text.replace (juce::String::fromUTF8 ("\xe2\x88\x92"), "-")
+                   .replaceCharacter (',', '.')
+                   .retainCharacters ("0123456789.-")
+                   .getFloatValue();
+    }
+
+    /** One decimal, dropped when it is zero: "40", "0.3". */
+    juce::String tenths (float value)
+    {
+        const auto scaled = juce::roundToInt (value * 10.0f);
+        return scaled % 10 == 0 ? juce::String (scaled / 10) : juce::String (static_cast<float> (scaled) / 10.0f, 1);
+    }
+
+    juce::String percentText (float value, int)        { return tenths (value) + " %"; }
+    float percentValue (const juce::String& text)      { return numberIn (text); }
 
     juce::String decibelText (float value, int)
     {
@@ -36,7 +53,7 @@ namespace
         return (rounded > 0.0f ? "+" : "") + juce::String (rounded, 1) + " dB";
     }
 
-    float decibelValue (const juce::String& text)      { return text.retainCharacters ("0123456789.-").getFloatValue(); }
+    float decibelValue (const juce::String& text)      { return numberIn (text); }
 }
 
 juce::String formatFrequency (float hz)
@@ -44,15 +61,20 @@ juce::String formatFrequency (float hz)
     if (hz < 1000.0f)
         return juce::String (juce::roundToInt (hz)) + " Hz";
 
+    // Below 10 kHz always one decimal ("6.0 kHz"); above it only when there is one to
+    // show ("12.5 kHz", "20 kHz"), which is as fine as the parameters step there.
     const auto khz = hz / 1000.0f;
-    return (khz < 9.95f ? juce::String (khz, 1) : juce::String (juce::roundToInt (khz))) + " kHz";
+    return (khz < 9.95f ? juce::String (khz, 1) : tenths (khz)) + " kHz";
 }
 
 float parseFrequency (const juce::String& text)
 {
     const auto lower = text.trim().toLowerCase();
-    const auto number = lower.retainCharacters ("0123456789.").getFloatValue();
-    return lower.containsChar ('k') ? number * 1000.0f : number;
+    const auto number = lower.replaceCharacter (',', '.').retainCharacters ("0123456789.").getFloatValue();
+
+    // No frequency here is below 1 kHz, so a small number without a unit means kHz.
+    const auto kilohertz = lower.containsChar ('k') || (! lower.containsChar ('h') && number < 100.0f);
+    return kilohertz ? number * 1000.0f : number;
 }
 
 FrequencyRange constrainRange (float lowHz, float highHz) noexcept

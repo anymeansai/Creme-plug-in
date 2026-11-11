@@ -38,7 +38,7 @@ namespace
     constexpr double closedTopHz  = 18000.0;    // high edge at or below this: the band is closed
     constexpr double minEdgeRatio = 1.25;
     constexpr double lowMinHz = 1000.0, lowMaxHz = 16000.0, highMinHz = 2000.0, highMaxHz = 20000.0;
-    constexpr double lowRateCeiling = 0.40;     // below 44.1 kHz: the edges stay under this fraction of the sample rate
+    constexpr double fullRangeRate = 44100.0;   // the lowest sample rate that holds the whole range
 
     // Fitting a section to its analog prototype
     constexpr int    fitGridSize   = 14;                // evenly spaced fit frequencies
@@ -317,6 +317,12 @@ struct Engine::Impl
     void prepare (double newSampleRate, int newNumChannels)
     {
         sampleRate = newSampleRate > 0.0 ? newSampleRate : 44100.0;
+
+        // Below 44.1 kHz the 20 kHz top of the range does not fit under Nyquist, so the top
+        // of the range (and with it the point where the band opens into a shelf) scales
+        // down with the sample rate. The edges keep the positions relative to Nyquist that
+        // they can have at 44.1 kHz, where the section design is known to be well behaved.
+        rangeScale = std::min (1.0, sampleRate / fullRangeRate);
         numChannels = std::max (1, newNumChannels);
         ticksEvery = std::max (1, static_cast<int> (std::lround (sampleRate / controlRateHz)));
 
@@ -419,7 +425,7 @@ private:
         amount.target     = juce::jlimit (0.0, 1.0, finiteOr (p.creme, 0.0));
         lowLog2.target    = std::log2 (low);
         highLog2.target   = std::log2 (high);
-        closed.target     = closure (high);
+        closed.target     = closure (std::min (high, highMaxHz * rangeScale) / rangeScale);
         mix.target        = juce::jlimit (0.0, 1.0, finiteOr (p.mix, 1.0));
         outputGain.target = std::pow (10.0, juce::jlimit (-120.0, 24.0, finiteOr (p.outputDb, 0.0)) / 20.0);
         bypassTarget      = p.bypassed ? 1.0 : 0.0;
@@ -453,17 +459,10 @@ private:
         const auto liftDb = maxLiftDb * amount.b;
         const auto closedAmount = closed.b;
 
-        auto low = std::exp2 (lowLog2.b);
-        auto high = std::max (std::exp2 (highLog2.b), minEdgeRatio * low);
-
-        // Below 44.1 kHz the band does not fit under Nyquist, so the edges are pulled in to
-        // where the section design is well conditioned. At 44.1 kHz and above nothing changes.
-        if (sampleRate < 44100.0)
-        {
-            const auto ceiling = lowRateCeiling * sampleRate;
-            low = std::min (low, ceiling / minEdgeRatio);
-            high = std::max (std::min (high, ceiling), minEdgeRatio * low);
-        }
+        // Below 44.1 kHz the top of the range comes down with the sample rate (see
+        // rangeScale); at 44.1 kHz and above this changes nothing.
+        const auto low = std::min (std::exp2 (lowLog2.b), lowMaxHz * rangeScale);
+        const auto high = std::max (std::min (std::exp2 (highLog2.b), highMaxHz * rangeScale), minEdgeRatio * low);
 
         AnalogSection sections[numSections];
         makeAnalogSections (liftDb, low, high, closedAmount, sections);
@@ -713,9 +712,13 @@ private:
 
                 if (fading)
                 {
-                    position = juce::jlimit (0.0, 1.0, position + (bypassTarget > position ? bypassStep : -bypassStep));
-                    const auto dry = static_cast<float> (0.5 - 0.5 * std::cos (pi * position));
-                    y += dry * (x[j] - y);
+                    if (! same (position, bypassTarget))
+                        position = juce::jlimit (0.0, 1.0, position + (bypassTarget > position ? bypassStep : -bypassStep));
+
+                    if (position >= 1.0)
+                        y = x[j];   // fully bypassed: the input, bit for bit
+                    else if (position > 0.0)
+                        y += static_cast<float> (0.5 - 0.5 * std::cos (pi * position)) * (x[j] - y);
                 }
 
                 x[j] = y;
@@ -726,7 +729,7 @@ private:
     }
 
     //==============================================================================
-    double sampleRate = 48000.0;
+    double sampleRate = 48000.0, rangeScale = 1.0;
     int numChannels = 2, ticksEvery = 32, countdown = 0;
 
     SectionDesigner designer;

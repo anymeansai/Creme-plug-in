@@ -64,6 +64,29 @@ inline juce::AudioBuffer<float> toBuffer (const std::vector<float>& mono, int nu
     return buffer;
 }
 
+/** A stereo buffer with a different signal on each side. */
+inline juce::AudioBuffer<float> toStereo (const std::vector<float>& left, const std::vector<float>& right)
+{
+    const auto length = static_cast<int> (std::min (left.size(), right.size()));
+    juce::AudioBuffer<float> buffer (2, length);
+    buffer.copyFrom (0, 0, left.data(), length);
+    buffer.copyFrom (1, 0, right.data(), length);
+    return buffer;
+}
+
+/** The largest difference between two channels, as an absolute sample value. */
+inline double largestDifference (const juce::AudioBuffer<float>& a, int channelA,
+                                 const juce::AudioBuffer<float>& b, int channelB, int from = 0)
+{
+    double worst = 0.0;
+
+    for (int i = from; i < std::min (a.getNumSamples(), b.getNumSamples()); ++i)
+        worst = std::max (worst, std::abs (static_cast<double> (a.getSample (channelA, i))
+                                           - static_cast<double> (b.getSample (channelB, i))));
+
+    return worst;
+}
+
 /** Runs the whole buffer through the engine in host-sized blocks, setting the parameters before each block. */
 inline void processInBlocks (creme::Engine& engine, juce::AudioBuffer<float>& buffer,
                              const creme::EngineParams& params, int blockSize)

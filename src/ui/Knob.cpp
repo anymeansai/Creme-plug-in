@@ -108,7 +108,13 @@ KnobSlider::KnobSlider (KnobSize size, const juce::String& captionText)
     setSize (layout.width, layout.height);
 }
 
-KnobSlider::~KnobSlider() = default;
+KnobSlider::~KnobSlider()
+{
+    // The editor can close while the knob is held. Its attachment is already gone by then,
+    // so nothing else would tell the host that the gesture has ended.
+    if (gestureActive && gestureParameter != nullptr)
+        gestureParameter->endChangeGesture();
+}
 
 KnobSlider::Layout KnobSlider::getLayout() const noexcept
 {

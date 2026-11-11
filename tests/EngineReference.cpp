@@ -451,3 +451,28 @@ CREME_TEST (extraChannelsPassThrough)
     for (int i = 0; i < 2048; i += 97)
         CHECK (juce::exactlyEqual (buffer.getSample (1, i), input[static_cast<size_t> (i)]));
 }
+
+CREME_TEST (lowSampleRatesScaleTheRange)
+{
+    // Below 44.1 kHz the top of the range comes down with the sample rate, without a step
+    // at 44.1 kHz: a rate just under it sounds like 44.1 kHz.
+    creme::EngineParams params;
+    params.creme = 1.0f;
+    params.lowHz = 16000.0f;
+    params.highHz = 20000.0f;
+
+    for (const auto frequency : { 8000.0, 14000.0, 18000.0 })
+        CHECK_NEAR (test::gainDbAt (params, 44056.0, frequency, -60.0),
+                    test::gainDbAt (params, 44100.0, frequency, -60.0), 0.1);
+
+    // At 22.05 kHz the same setting is the same curve an octave down.
+    for (const auto frequency : { 4000.0, 7000.0, 9000.0 })
+        CHECK_NEAR (test::gainDbAt (params, 22050.0, frequency, -60.0),
+                    test::gainDbAt (params, 44100.0, 2.0 * frequency, -60.0), 0.1);
+
+    // Settings that fit under Nyquist are not moved at all.
+    params.lowHz = 3000.0f;
+    params.highHz = 6000.0f;
+    CHECK_NEAR (test::gainDbAt (params, 32000.0, 3000.0, -60.0), 5.5, 0.15);
+    CHECK_NEAR (test::gainDbAt (params, 32000.0, 6000.0, -60.0), 5.5, 0.15);
+}
