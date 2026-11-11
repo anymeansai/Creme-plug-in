@@ -161,7 +161,7 @@ jobs:
           if-no-files-found: error
 
   # Publishes the builds on the repository's Releases page, so they can be downloaded
-  # from a browser. Each successful build of a branch replaces the release for the
+  # from a browser. Each successful build of a branch updates the release for the
   # current version (the version number in CMakeLists.txt).
   release:
     name: Publish release
@@ -202,8 +202,18 @@ jobs:
           Then rescan plug-ins in your DAW.
           EOF
 
+          # Never take the existing download away before the new one is up: an existing
+          # release is updated in place (assets replaced one by one, then the notes and
+          # the tag), and only a missing one is created from scratch.
           if gh release view "$tag" > /dev/null 2>&1; then
-            gh release delete "$tag" --cleanup-tag --yes
-            sleep 3
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" --title "Crème $version" --notes-file notes.md --latest
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
+              || echo "::warning::Could not move tag $tag to $GITHUB_SHA; the release assets are up to date."
+          else
+            # GitHub refuses to let a workflow tag a commit whose workflow files differ from
+            # the default branch's (an older build being re-run, for instance). Tagging the
+            # branch itself is always allowed, so fall back to that.
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Crème $version" --notes-file notes.md --latest \
+              || gh release create "$tag" dist/* --target "$GITHUB_REF_NAME" --title "Crème $version" --notes-file notes.md --latest
           fi
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Crème $version" --notes-file notes.md --latest
