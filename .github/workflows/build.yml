@@ -16,6 +16,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -165,7 +166,8 @@ jobs:
   release:
     name: Publish release
     needs: build
-    if: github.event_name == 'push' && github.ref_type == 'branch'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'branch'
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
       contents: write
