@@ -26,17 +26,17 @@ Crème only ever adds to the dry signal: it works out the "air" that a smooth sh
 
 ## Install
 
-Downloads are on the repository's **Actions** tab: open the latest successful *Build* run and scroll to *Artifacts*.
+Downloads are on the repository's **Releases** page, under **Assets**. Every successful build replaces the release for the current version.
 
 ### macOS: installer
 
-Download **Creme-Installer-macOS**, unzip it and open the `.pkg`. It installs `Creme.vst3` into `/Library/Audio/Plug-Ins/VST3/`. Then rescan plug-ins in your DAW.
+Download `Creme-<version>-macOS.pkg` and open it. It installs `Creme.vst3` into `/Library/Audio/Plug-Ins/VST3/`. Then rescan plug-ins in your DAW.
 
 The installer is not notarised by Apple, so macOS will not open it with a double-click the first time. Either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
 ### Manual install (any system)
 
-Download **Creme-VST3-macOS**, **Creme-VST3-Windows** or **Creme-VST3-Linux**, unzip it, and copy `Creme.vst3` to:
+Download `Creme-VST3-macOS.zip`, `Creme-VST3-Windows.zip` or `Creme-VST3-Linux.zip`, unzip it, and copy `Creme.vst3` to:
 
 | System | Folder |
 | --- | --- |
