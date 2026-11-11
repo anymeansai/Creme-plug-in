@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-14
+            os: macos-latest
             cmake_args: '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
             pluginval_zip: pluginval_macOS.zip
             pluginval_bin: pluginval.app/Contents/MacOS/pluginval
