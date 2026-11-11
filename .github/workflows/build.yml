@@ -87,6 +87,10 @@ jobs:
           mkdir -p dist
           cd build/Creme_artefacts/Release/VST3
           if [ "$RUNNER_OS" = "macOS" ]; then
+            # JUCE signs the bundle before it writes moduleinfo.json into it, which leaves
+            # the signature's seal broken. Sign again (ad hoc) now that the bundle is complete.
+            codesign --force --sign - Creme.vst3
+            codesign --verify --strict Creme.vst3
             ditto -c -k --keepParent Creme.vst3 "$GITHUB_WORKSPACE/dist/Creme-VST3-macOS.zip"
           elif [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "$GITHUB_WORKSPACE/dist/Creme-VST3-Windows.zip" Creme.vst3 > /dev/null
