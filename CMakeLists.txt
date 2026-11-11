@@ -112,7 +112,9 @@ if(CREME_BUILD_TESTS)
     juce_add_console_app(CremeTests PRODUCT_NAME "CremeTests")
     target_sources(CremeTests PRIVATE ${CREME_TEST_SOURCES} ${CREME_DSP_SOURCES})
     target_include_directories(CremeTests PRIVATE src)
-    target_compile_definitions(CremeTests PRIVATE ${CREME_COMMON_DEFINITIONS})
+    target_compile_definitions(CremeTests PRIVATE
+        ${CREME_COMMON_DEFINITIONS}
+        CREME_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     target_link_libraries(CremeTests
         PRIVATE
             juce::juce_audio_basics
