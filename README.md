@@ -15,6 +15,15 @@ A high-frequency "air" enhancer plug-in (VST3). One big knob adds open, smooth t
 
 Knobs: drag to turn, hold Shift for fine adjustment, double-click to reset, double-click the value to type one.
 
+## How it works
+
+Crème only ever adds to the dry signal: it works out the "air" that a smooth shelf (or band) would add and mixes that in, so at 0 % the output is the input, bit for bit.
+
+- **The curve.** With the top open, a maximally flat shelf rises through the low handle, up to +11 dB at 100 %. With the high handle below 20 kHz it becomes a flat-topped band between the two handles. The handles sit on the half-lift points. Each quarter turn of Crème adds the same number of decibels.
+- **The same at every sample rate.** The filters are fitted to their analog curves right up the top octave, so 44.1 kHz sounds like 192 kHz without oversampling.
+- **Smooth on loud, bright moments.** A slow, stereo-linked leveller acts on the added air only. Quiet detail gets the full lift; a loud "s" or cymbal hit gets a little less. It adds no harmonics.
+- **No latency**, and no aliasing: there is nothing non-linear at audio rate.
+
 ## Install
 
 Download the build for your system from the repository's **Actions** tab (open the latest successful *Build* run and scroll to *Artifacts*), unzip it, and copy `Creme.vst3` to:
@@ -57,7 +66,7 @@ sudo apt-get install libasound2-dev libx11-dev libxext-dev libxrandr-dev \
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-`CremeTests` measures the audio engine directly: transparency at zero, latency, frequency response, distortion and aliasing limits, bypass behaviour and stability.
+`CremeTests` measures the audio engine directly: transparency at zero, latency, frequency response at every sample rate, distortion and aliasing limits, bypass behaviour and stability. It also compares the engine with the reference implementation in `reference/`, using the numbers in `tests/data/golden.json` (regenerate them with `python3 reference/make_golden.py`; needs numpy and scipy).
 
 `CremeSnapshot <folder>` renders the interface in every look to PNG files without a host (on Linux, run it under `xvfb-run`).
 
@@ -70,6 +79,7 @@ ctest --test-dir build -C Release --output-on-failure
 | `src/Parameters.*` | Parameter ids, ranges and defaults shared by both. |
 | `src/PluginProcessor.*` | The host-facing plug-in: parameters, state, bypass, latency. |
 | `tests/` | Engine tests. |
+| `reference/` | The design's reference implementation in Python, and the script that writes the test data. |
 | `tools/` | The interface snapshot tool. |
 
 ## Licences

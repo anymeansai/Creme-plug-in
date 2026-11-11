@@ -34,17 +34,19 @@ public:
     /** Allocates everything for the given configuration. Call before process(). */
     void prepare (double sampleRate, int maxBlockSize, int numChannels);
 
-    /** Clears all filter, delay and smoothing state. */
+    /** Clears all filter and detector state. The parameters then take effect at once,
+        without smoothing: the current ones now, and those of the next setParams() call. */
     void reset() noexcept;
 
-    /** Sets the targets for the next block. Changes are smoothed internally. */
+    /** Sets the targets for the next block. Changes are smoothed internally, except for
+        the first call after prepare() or reset(). */
     void setParams (const EngineParams& newParams) noexcept;
 
     /** Processes the buffer in place. Handles 1 or 2 channels and any block
         size from 0 up to the prepared maximum. */
     void process (juce::AudioBuffer<float>& buffer) noexcept;
 
-    /** Constant latency in samples at the prepared sample rate. */
+    /** Constant latency in samples at the prepared sample rate. The design has none. */
     int getLatencySamples() const noexcept;
 
 private:
