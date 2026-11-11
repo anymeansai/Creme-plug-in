@@ -1,6 +1,19 @@
-// Renders the editor in every theme to PNG files, without a host.
+// Renders the editor to PNG files, without a host.
 //
-//   CremeSnapshot <output-dir> [scale]
+//   CremeSnapshot <output-dir> [pixel-scale]
+//
+// For each of the three looks it writes
+//
+//   creme-<look>.png            a representative state, window at 100 %
+//   creme-<look>-default.png    every parameter at its default
+//   creme-<look>-bypassed.png   the representative state, bypassed
+//   creme-<look>-menu.png       with the settings menu open
+//   creme-<look>-edit.png       while a value is being typed
+//   creme-<look>-150.png        window at 150 %, one image pixel per logical pixel
+//   creme-<look>-75.png         window at 75 %, one image pixel per logical pixel
+//
+// The first five are rendered at <pixel-scale> image pixels per logical pixel
+// (default 2, i.e. as on a HiDPI display).
 //
 // On Linux run it under a virtual display:  xvfb-run -a CremeSnapshot out
 
@@ -55,6 +68,53 @@ void setParameter (juce::AudioProcessorValueTreeState& state, const char* id, fl
         parameter->setValueNotifyingHost (parameter->convertTo0to1 (plainValue));
 }
 
+void setParameterToDefault (juce::AudioProcessorValueTreeState& state, const char* id)
+{
+    if (auto* parameter = state.getParameter (id))
+        parameter->setValueNotifyingHost (parameter->getDefaultValue());
+}
+
+/** A representative, non-default state so every control shows a value. */
+void setRepresentativeState (juce::AudioProcessorValueTreeState& state, bool bypassed)
+{
+    setParameter (state, creme::params::id::creme, 65.0f);
+    setParameter (state, creme::params::id::lowFreq, 5000.0f);
+    setParameter (state, creme::params::id::highFreq, 16000.0f);
+    setParameter (state, creme::params::id::mix, 100.0f);
+    setParameter (state, creme::params::id::output, -1.5f);
+    setParameter (state, creme::params::id::bypass, bypassed ? 1.0f : 0.0f);
+}
+
+void setDefaultState (juce::AudioProcessorValueTreeState& state)
+{
+    for (const auto* id : { creme::params::id::creme, creme::params::id::lowFreq, creme::params::id::highFreq,
+                            creme::params::id::mix, creme::params::id::output, creme::params::id::bypass })
+        setParameterToDefault (state, id);
+}
+
+void pump (int milliseconds)
+{
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
+}
+
+juce::Component* findComponentWithId (juce::Component& root, const juce::String& id)
+{
+    if (root.getComponentID() == id)
+        return &root;
+
+    for (auto* child : root.getChildren())
+        if (auto* found = findComponentWithId (*child, id))
+            return found;
+
+    return nullptr;
+}
+
+void setWindowScale (creme::Editor& editor, float scale)
+{
+    editor.setSize (juce::roundToInt (static_cast<float> (creme::Editor::baseWidth) * scale),
+                    juce::roundToInt (static_cast<float> (creme::Editor::baseHeight) * scale));
+}
+
 } // namespace
 
 int main (int argc, char* argv[])
@@ -63,7 +123,7 @@ int main (int argc, char* argv[])
 
     const auto outputDir = juce::File::getCurrentWorkingDirectory()
                                .getChildFile (argc > 1 ? juce::String (argv[1]) : juce::String ("snapshots"));
-    const auto scale = argc > 2 ? juce::String (argv[2]).getFloatValue() : 2.0f;
+    const auto pixelScale = juce::jlimit (0.5f, 4.0f, argc > 2 ? juce::String (argv[2]).getFloatValue() : 2.0f);
 
     if (! outputDir.createDirectory())
     {
@@ -72,13 +132,7 @@ int main (int argc, char* argv[])
     }
 
     ParameterHost host;
-
-    // A representative, non-default state so every control shows a value.
-    setParameter (host.state, creme::params::id::creme, 65.0f);
-    setParameter (host.state, creme::params::id::lowFreq, 5000.0f);
-    setParameter (host.state, creme::params::id::highFreq, 16000.0f);
-    setParameter (host.state, creme::params::id::mix, 100.0f);
-    setParameter (host.state, creme::params::id::output, -1.5f);
+    setRepresentativeState (host.state, false);
 
     static const char* const names[creme::numThemes] = { "brulee", "whipped", "espresso" };
 
@@ -87,23 +141,85 @@ int main (int argc, char* argv[])
     {
         creme::Editor editor (host, host.state);
 
-        // Let attachments and any async updates settle before drawing.
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
-
-        for (int i = 0; i < creme::numThemes; ++i)
+        const auto save = [&] (const juce::String& name, float scale)
         {
-            editor.applyTheme (static_cast<creme::ThemeId> (i));
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
-
             const auto image = editor.createComponentSnapshot (editor.getLocalBounds(), true, scale);
-            const auto file = outputDir.getChildFile (juce::String ("creme-") + names[i] + ".png");
+            const auto file = outputDir.getChildFile (name + ".png");
 
             if (writePng (image, file))
                 std::cout << file.getFullPathName() << std::endl;
             else
                 ok = false;
+        };
+
+        // Let attachments and any async updates settle before drawing.
+        pump (150);
+
+        for (int i = 0; i < creme::numThemes; ++i)
+        {
+            const auto base = juce::String ("creme-") + names[i];
+
+            setWindowScale (editor, 1.0f);
+            editor.applyTheme (static_cast<creme::ThemeId> (i));
+
+            setRepresentativeState (host.state, false);
+            pump (50);
+            save (base, pixelScale);
+
+            setDefaultState (host.state);
+            pump (50);
+            save (base + "-default", pixelScale);
+
+            setRepresentativeState (host.state, true);
+            pump (50);
+            save (base + "-bypassed", pixelScale);
+
+            setRepresentativeState (host.state, false);
+            pump (50);
+
+            // The settings menu opens inside the editor, so it is part of the snapshot.
+            if (auto* settings = dynamic_cast<juce::Button*> (findComponentWithId (editor, "settings")))
+            {
+                if (settings->onClick != nullptr)
+                    settings->onClick();
+
+                save (base + "-menu", pixelScale);
+                juce::PopupMenu::dismissAllActiveMenus();
+                pump (50);
+            }
+            else
+            {
+                std::cerr << "No settings button found" << std::endl;
+                ok = false;
+            }
+
+            // Typing a value: double-clicking a value opens an editor in its place.
+            if (auto* knob = findComponentWithId (editor, "creme"))
+            {
+                for (auto* child : knob->getChildren())
+                {
+                    if (auto* valueBox = dynamic_cast<juce::Label*> (child))
+                    {
+                        valueBox->showEditor();
+                        save (base + "-edit", pixelScale);
+                        valueBox->hideEditor (true);
+                        pump (50);
+                    }
+                }
+            }
+
+            setWindowScale (editor, 1.5f);
+            pump (50);
+            save (base + "-150", 1.0f);
+
+            setWindowScale (editor, 0.75f);
+            pump (50);
+            save (base + "-75", 1.0f);
         }
     }
+
+    // Deliver anything still queued (a closing menu, for instance) before JUCE shuts down.
+    pump (50);
 
     return ok ? 0 : 1;
 }

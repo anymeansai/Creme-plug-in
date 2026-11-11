@@ -1,38 +1,497 @@
 #include "Editor.h"
 
-// Placeholder editor. Replaced by the real interface.
+#include "HeaderControls.h"
+#include "Knob.h"
+#include "LookAndFeel.h"
+#include "Parameters.h"
+#include "Preferences.h"
+#include "RangeSlider.h"
+
+#include <cmath>
+#include <iterator>
+#include <memory>
 
 namespace creme
 {
-
-struct Editor::Impl
+namespace
 {
-    ThemeId theme = ThemeId::brulee;
-};
+    // The design, in logical pixels at 100 %.
+    namespace layout
+    {
+        constexpr int padX = 24;                    // left and right margins of the panel
+        constexpr int headerCentreY = 40;           // logo, "Active" switch and settings button
+        constexpr int controlsTop = 62;             // everything below here dims when bypassed
+        constexpr int mainKnobCentreY = 190;
+        constexpr int rangeTop = 330;
+        constexpr int smallKnobCentreY = 489;
+        constexpr int smallKnobSpacing = 160;       // between the centres of Mix and Output
+        constexpr int settingsButtonSize = 28;
 
-Editor::Editor (juce::AudioProcessor& p, juce::AudioProcessorValueTreeState&)
-    : AudioProcessorEditor (p), impl (std::make_unique<Impl>())
-{
-    setSize (420, 560);
+        // The settings menu lives in a layer that overhangs the panel by this much. JUCE keeps
+        // a menu inside its parent, shadow margin included; with the overhang the margin can
+        // hang over the edge (where it is clipped away) and the menu's right-hand edge lines
+        // up with the settings button and the panel's margin.
+        // (JUCE's own clearance is the menu border, i.e. margin + padding, plus 6.)
+        constexpr int menuOverhang = 2 * ui::metrics::menuMargin + ui::metrics::menuPadding + 6 - padX;
+    }
+
+    constexpr float bypassedAlpha = 0.45f;
+
+    constexpr float windowScales[] = { 0.75f, 1.0f, 1.25f, 1.5f };
+    constexpr int themeMenuIdBase = 100;
+    constexpr int scaleMenuIdBase = 200;
+    constexpr int aboutMenuId = 300;
+
+    //==============================================================================
+    juce::String percentText (double value)
+    {
+        return juce::String (juce::roundToInt (value)) + "%";
+    }
+
+    juce::String decibelText (double value)
+    {
+        const auto tenths = juce::roundToInt (value * 10.0);
+        const auto magnitude = juce::String (std::abs (tenths) / 10) + "." + juce::String (std::abs (tenths) % 10) + " dB";
+
+        if (tenths == 0)
+            return magnitude;
+
+        return (tenths > 0 ? juce::String ("+") : juce::String::fromUTF8 ("\xe2\x88\x92")) + magnitude;   // a true minus sign
+    }
+
+    double parseNumber (const juce::String& text)
+    {
+        return text.replace (juce::String::fromUTF8 ("\xe2\x88\x92"), "-")
+                   .replaceCharacter (',', '.')
+                   .retainCharacters ("0123456789.-")
+                   .getDoubleValue();
+    }
+
+    /** Shows a knob's value in the interface's own compact form, and reads typed values back. */
+    void setValueText (ui::KnobSlider& knob, juce::String (*toText) (double))
+    {
+        knob.textFromValueFunction = toText;
+        knob.valueFromTextFunction = [&knob] (const juce::String& text)
+        {
+            // Text with no number in it leaves the value where it was.
+            return text.containsAnyOf ("0123456789") ? parseNumber (text) : knob.getValue();
+        };
+        knob.updateText();
+    }
+
+    /** Gives a knob whose range straddles zero a scale with zero at twelve o'clock, each
+        half linear. This only changes how the knob is laid out, not the parameter.
+    */
+    void centreKnobOnZero (juce::Slider& slider)
+    {
+        const auto range = slider.getRange();
+
+        if (! (range.getStart() < 0.0 && range.getEnd() > 0.0))
+            return;
+
+        juce::NormalisableRange<double> mapped (range.getStart(), range.getEnd(),
+                                                [] (double start, double end, double proportion)
+                                                {
+                                                    return proportion < 0.5 ? start * (1.0 - 2.0 * proportion)
+                                                                            : end * (2.0 * proportion - 1.0);
+                                                },
+                                                [] (double start, double end, double value)
+                                                {
+                                                    return juce::jlimit (0.0, 1.0, value < 0.0 ? 0.5 * (1.0 - value / start)
+                                                                                               : 0.5 + 0.5 * value / end);
+                                                });
+        mapped.interval = slider.getInterval();
+        slider.setNormalisableRange (mapped);
+    }
+
+    //==============================================================================
+    /** The knobs and the range slider: the part of the window that dims when bypassed. */
+    class Controls final : public juce::Component
+    {
+    public:
+        Controls (ui::Skin& skin, juce::AudioProcessorValueTreeState& state)
+            : cremeKnob (ui::KnobSize::large, juce::String::fromUTF8 ("CR\xc3\x88ME")),
+              mixKnob (ui::KnobSize::small, "MIX"),
+              outputKnob (ui::KnobSize::small, "OUTPUT"),
+              range (skin, state)
+        {
+            setInterceptsMouseClicks (false, true);
+
+            cremeKnob.setGlowFollowsValue (true);
+            cremeKnob.setComponentID ("creme");
+            mixKnob.setComponentID ("mix");
+            outputKnob.setComponentID ("output");
+            range.setComponentID ("range");
+
+            cremeKnob.setTitle (juce::String::fromUTF8 ("Cr\xc3\xa8me"));
+            cremeKnob.setHelpText ("How much air is added.");
+            mixKnob.setTitle ("Mix");
+            mixKnob.setHelpText ("Balance between the dry and the enhanced signal.");
+            outputKnob.setTitle ("Output");
+            outputKnob.setHelpText ("Output level trim.");
+
+            addAndMakeVisible (cremeKnob);
+            addAndMakeVisible (range);
+            addAndMakeVisible (mixKnob);
+            addAndMakeVisible (outputKnob);
+
+            cremeAttachment  = std::make_unique<SliderAttachment> (state, params::id::creme, cremeKnob);
+            mixAttachment    = std::make_unique<SliderAttachment> (state, params::id::mix, mixKnob);
+            outputAttachment = std::make_unique<SliderAttachment> (state, params::id::output, outputKnob);
+
+            // The attachments installed the parameters' own text conversion and range; the
+            // interface shows the same values in its own, more compact form.
+            centreKnobOnZero (outputKnob);
+
+            setValueText (cremeKnob, percentText);
+            setValueText (mixKnob, percentText);
+            setValueText (outputKnob, decibelText);
+
+            cremeKnob.setGestureTarget (state.getParameter (params::id::creme), state.undoManager);
+            mixKnob.setGestureTarget (state.getParameter (params::id::mix), state.undoManager);
+            outputKnob.setGestureTarget (state.getParameter (params::id::output), state.undoManager);
+
+            cremeKnob.setKeyboardStep (1.0);     // per cent
+            mixKnob.setKeyboardStep (1.0);
+            outputKnob.setKeyboardStep (0.5);    // decibels
+        }
+
+        void resized() override
+        {
+            const auto centreX = getWidth() / 2;
+            const auto offsetY = -getY();   // the layout is given in window coordinates
+
+            cremeKnob.setRingCentre ({ centreX, layout::mainKnobCentreY + offsetY });
+
+            range.setBounds (layout::padX, layout::rangeTop + offsetY,
+                             getWidth() - 2 * layout::padX, ui::RangeSlider::preferredHeight);
+
+            mixKnob.setRingCentre ({ centreX - layout::smallKnobSpacing / 2, layout::smallKnobCentreY + offsetY });
+            outputKnob.setRingCentre ({ centreX + layout::smallKnobSpacing / 2, layout::smallKnobCentreY + offsetY });
+        }
+
+        ui::KnobSlider cremeKnob, mixKnob, outputKnob;
+        ui::RangeSlider range;
+
+    private:
+        using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+
+        // Declared after the sliders, so destroyed before them.
+        std::unique_ptr<SliderAttachment> cremeAttachment, mixAttachment, outputAttachment;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Controls)
+    };
+
+    //==============================================================================
+    /** The whole interface at its design size. The editor scales it to fit the window. */
+    class Content final : public juce::Component
+    {
+    public:
+        Content (ui::Skin& skinToUse, juce::AudioProcessorValueTreeState& state)
+            : activeSwitch (skinToUse, state),
+              settingsButton (skinToUse),
+              controls (skinToUse, state),
+              skin (skinToUse)
+        {
+            setOpaque (true);
+            setSize (Editor::baseWidth, Editor::baseHeight);
+
+            activeSwitch.setComponentID ("active");
+            settingsButton.setComponentID ("settings");
+
+            addAndMakeVisible (controls);
+            addAndMakeVisible (activeSwitch);
+            addAndMakeVisible (settingsButton);
+
+            menuLayer.setInterceptsMouseClicks (false, true);
+            addAndMakeVisible (menuLayer);
+
+            // Bypassed, the controls dim but stay fully usable.
+            const auto dimControls = [this] (float activeAmount)
+            {
+                controls.setAlpha (bypassedAlpha + (1.0f - bypassedAlpha) * activeAmount);
+            };
+
+            activeSwitch.onActiveAmountChanged = dimControls;
+            dimControls (activeSwitch.getActiveAmount());
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& theme = skin.getTheme();
+
+            skin.fillPanel (g, getLocalBounds());
+            skin.drawPanelEdge (g, getLocalBounds());
+
+            // Most repaints are a single control redrawing itself, well away from the header.
+            if (g.getClipBounds().getY() < layout::controlsTop)
+                skin.drawText (g, ui::TextRole::logo, theme.logoText,
+                               static_cast<float> (layout::padX), static_cast<float> (layout::headerCentreY),
+                               juce::Justification::left, theme.ink);
+        }
+
+        void resized() override
+        {
+            controls.setBounds (0, layout::controlsTop, getWidth(), getHeight() - layout::controlsTop);
+            menuLayer.setBounds (getLocalBounds().expanded (layout::menuOverhang));
+
+            const auto buttonSize = layout::settingsButtonSize;
+            const auto gearRight = getWidth() - layout::padX + 6;   // the icon is smaller than the button around it
+
+            settingsButton.setBounds (gearRight - buttonSize, layout::headerCentreY - buttonSize / 2, buttonSize, buttonSize);
+
+            const auto switchWidth = activeSwitch.getIdealWidth();
+            activeSwitch.setBounds (settingsButton.getX() - 2 - switchWidth, layout::headerCentreY - buttonSize / 2,
+                                    switchWidth, buttonSize);
+        }
+
+        /** Call after the skin's theme has changed: the type, and so the layout, may differ. */
+        void themeChanged()
+        {
+            resized();
+            repaint();
+        }
+
+        ui::ActiveSwitch activeSwitch;
+        ui::SettingsButton settingsButton;
+        Controls controls;
+        juce::Component menuLayer;      // the settings menu is shown in here, above everything else
+
+    private:
+        ui::Skin& skin;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Content)
+    };
 }
 
-Editor::~Editor() = default;
+//==============================================================================
+struct Editor::Impl final : private ui::Preferences::Listener,
+                            private juce::MouseListener
+{
+    Impl (Editor& owner, juce::AudioProcessorValueTreeState& state)
+        : editor (owner),
+          lookAndFeel (std::make_shared<ui::CremeLookAndFeel>()),
+          content (lookAndFeel->getSkin(), state)
+    {
+        theme = preferences->getTheme();
+        lookAndFeel->setTheme (theme);
+
+        // Setting the look-and-feel after the content has been added tells every child
+        // about it, which is when the sliders create their value boxes.
+        editor.addAndMakeVisible (content);
+        editor.setLookAndFeel (lookAndFeel.get());
+        content.themeChanged();
+
+        content.settingsButton.onClick = [this] { showSettingsMenu(); };
+
+        preferences->addListener (this);
+    }
+
+    ~Impl() override
+    {
+        preferences->removeListener (this);
+
+        if (resizeCorner != nullptr)
+            resizeCorner->removeMouseListener (this);
+
+        // A menu that is still open belongs to this window: close it now. It is deleted a
+        // little later by the message loop, and keeps the look-and-feel alive until then.
+        if (content.menuLayer.getNumChildComponents() > 0)
+            juce::PopupMenu::dismissAllActiveMenus();
+
+        // Detach the interface before letting go of the look-and-feel, so that nothing in it
+        // is asked to restyle itself on the way out.
+        editor.removeChildComponent (&content);
+        editor.setLookAndFeel (nullptr);
+    }
+
+    //==============================================================================
+    float getInitialScale() const               { return preferences->getWindowScale(); }
+
+    void setTheme (ThemeId newTheme)
+    {
+        if (newTheme == theme)
+            return;
+
+        theme = newTheme;
+        lookAndFeel->setTheme (theme);
+        content.themeChanged();
+        editor.sendLookAndFeelChange();   // the sliders rebuild their value boxes in the new type
+        editor.repaint();
+    }
+
+    void setWindowScale (float scale)
+    {
+        editor.setSize (juce::roundToInt (static_cast<float> (baseWidth) * scale),
+                        juce::roundToInt (static_cast<float> (baseHeight) * scale));
+    }
+
+    /** Scales the interface to fill the window. If a host forces a different aspect
+        ratio the interface is centred and the rest is filled with the panel colour.
+    */
+    void updateLayout()
+    {
+        const auto width = static_cast<float> (editor.getWidth());
+        const auto height = static_cast<float> (editor.getHeight());
+
+        currentScale = juce::jmax (0.1f, juce::jmin (width / static_cast<float> (baseWidth),
+                                                     height / static_cast<float> (baseHeight)));
+
+        const auto offsetX = std::round ((width - static_cast<float> (baseWidth) * currentScale) * 0.5f);
+        const auto offsetY = std::round ((height - static_cast<float> (baseHeight) * currentScale) * 0.5f);
+
+        content.setTransform ({});
+        content.setBounds (0, 0, baseWidth, baseHeight);
+        content.setTransform (juce::AffineTransform::scale (currentScale).translated (offsetX, offsetY));
+    }
+
+    bool contentFillsWindow() const
+    {
+        return std::abs (static_cast<float> (baseWidth) * currentScale - static_cast<float> (editor.getWidth())) < 0.75f
+            && std::abs (static_cast<float> (baseHeight) * currentScale - static_cast<float> (editor.getHeight())) < 0.75f;
+    }
+
+    /** Watches the corner resizer, so that a size chosen by dragging is remembered. */
+    void watchResizeCorner()
+    {
+        for (auto* child : editor.getChildren())
+        {
+            if (auto* corner = dynamic_cast<juce::ResizableCornerComponent*> (child))
+            {
+                resizeCorner = corner;
+                corner->addMouseListener (this, false);
+                break;
+            }
+        }
+    }
+
+    //==============================================================================
+    void showSettingsMenu()
+    {
+        juce::PopupMenu menu;
+        menu.setLookAndFeel (lookAndFeel.get());
+
+        menu.addSectionHeader ("THEME");
+
+        for (int i = 0; i < numThemes; ++i)
+            menu.addItem (themeMenuIdBase + i, ui::makeTheme (static_cast<ThemeId> (i)).name,
+                          true, static_cast<int> (theme) == i);
+
+        menu.addSeparator();
+        menu.addSectionHeader ("WINDOW SIZE");
+
+        for (size_t i = 0; i < std::size (windowScales); ++i)
+            menu.addItem (scaleMenuIdBase + static_cast<int> (i),
+                          juce::String (juce::roundToInt (windowScales[i] * 100.0f)) + "%",
+                          true, std::abs (currentScale - windowScales[i]) < 0.004f);
+
+        menu.addSeparator();
+        menu.addItem (aboutMenuId, juce::String::fromUTF8 ("Cr\xc3\xa8me ") + CREME_VERSION_STRING, false, false);
+
+        // Shown inside the editor, never as a separate desktop window and never modally.
+        // The callback owns a reference to the look-and-feel: the menu may outlive the editor by a moment.
+        menu.showMenuAsync (juce::PopupMenu::Options()
+                                .withTargetComponent (content.settingsButton)
+                                .withParentComponent (&content.menuLayer)
+                                .withDeletionCheck (content),
+                            [safeEditor = juce::Component::SafePointer<Editor> (&editor), keepAlive = lookAndFeel] (int result)
+                            {
+                                juce::ignoreUnused (keepAlive);
+
+                                if (auto* e = safeEditor.getComponent())
+                                    if (e->impl != nullptr)
+                                        e->impl->menuFinished (result);
+                            });
+    }
+
+    void menuFinished (int result)
+    {
+        if (result >= themeMenuIdBase && result < themeMenuIdBase + numThemes)
+        {
+            const auto chosen = static_cast<ThemeId> (result - themeMenuIdBase);
+            preferences->setTheme (chosen);     // saves, and tells every open window including this one
+            setTheme (chosen);                  // in case the preference was already this look
+        }
+        else if (result >= scaleMenuIdBase && result < scaleMenuIdBase + static_cast<int> (std::size (windowScales)))
+        {
+            preferences->setWindowScale (windowScales[result - scaleMenuIdBase], true);
+        }
+    }
+
+    //==============================================================================
+    void themePreferenceChanged (ThemeId newTheme) override         { setTheme (newTheme); }
+    void windowScalePreferenceChanged (float scale) override        { setWindowScale (scale); }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        // The corner resizer was released: remember the size for new windows, without
+        // pulling the other open windows along.
+        preferences->setWindowScale (currentScale, false);
+    }
+
+    //==============================================================================
+    Editor& editor;
+    juce::SharedResourcePointer<ui::Preferences> preferences;
+    std::shared_ptr<ui::CremeLookAndFeel> lookAndFeel;
+    Content content;
+    juce::Component::SafePointer<juce::Component> resizeCorner;
+
+    ThemeId theme = ThemeId::brulee;
+    float currentScale = 1.0f;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Impl)
+};
+
+//==============================================================================
+Editor::Editor (juce::AudioProcessor& p, juce::AudioProcessorValueTreeState& state)
+    : AudioProcessorEditor (p)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    impl = std::make_unique<Impl> (*this, state);
+
+    setOpaque (true);
+
+    const auto limit = [] (int base, float scale) { return juce::roundToInt (static_cast<float> (base) * scale); };
+
+    setResizable (true, true);
+    setResizeLimits (limit (baseWidth, ui::Preferences::minWindowScale), limit (baseHeight, ui::Preferences::minWindowScale),
+                     limit (baseWidth, ui::Preferences::maxWindowScale), limit (baseHeight, ui::Preferences::maxWindowScale));
+
+    if (auto* limits = getConstrainer())
+        limits->setFixedAspectRatio (static_cast<double> (baseWidth) / static_cast<double> (baseHeight));
+
+    impl->watchResizeCorner();
+    impl->setWindowScale (impl->getInitialScale());
+    impl->updateLayout();
+}
+
+Editor::~Editor()
+{
+    impl.reset();
+}
 
 void Editor::applyTheme (ThemeId theme)
 {
-    impl->theme = theme;
-    repaint();
+    impl->setTheme (theme);
 }
 
-ThemeId Editor::getTheme() const noexcept { return impl->theme; }
+ThemeId Editor::getTheme() const noexcept
+{
+    return impl->theme;
+}
 
 void Editor::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colours::black);
-    g.setColour (juce::Colours::white);
-    g.drawText ("Creme", getLocalBounds(), juce::Justification::centred);
+    // The interface covers the window; this only shows if a host imposes another aspect ratio.
+    if (impl == nullptr || ! impl->contentFillsWindow())
+        g.fillAll (impl != nullptr ? impl->lookAndFeel->getSkin().getTheme().panelBottom : juce::Colours::black);
 }
 
-void Editor::resized() {}
+void Editor::resized()
+{
+    if (impl != nullptr)
+        impl->updateLayout();
+}
 
 } // namespace creme

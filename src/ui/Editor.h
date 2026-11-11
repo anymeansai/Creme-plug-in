@@ -16,12 +16,21 @@ enum class ThemeId
 
 inline constexpr int numThemes = 3;
 
-/** The plug-in window. Depends only on the parameter tree, not on the processor class. */
+/** The plug-in window. Depends only on the parameter tree, not on the processor class.
+
+    The interface is designed at baseWidth x baseHeight and scaled as a whole, so the
+    window keeps that aspect ratio at every size. The look and the window size are
+    global user preferences shared by every open Creme window, not session state.
+*/
 class Editor final : public juce::AudioProcessorEditor
 {
 public:
     Editor (juce::AudioProcessor&, juce::AudioProcessorValueTreeState&);
     ~Editor() override;
+
+    /** The size of the window at 100 %, in logical pixels. */
+    static constexpr int baseWidth = 420;
+    static constexpr int baseHeight = 600;
 
     /** Switches the look immediately without touching the saved preference. */
     void applyTheme (ThemeId);

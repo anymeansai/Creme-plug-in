@@ -1,0 +1,581 @@
+#include "RangeSlider.h"
+
+#include "Parameters.h"
+
+#include <cmath>
+#include <utility>
+
+namespace creme::ui
+{
+namespace
+{
+    // Layout inside the component, logical pixels
+    constexpr float trackInset = 14.0f;         // from the left and right edges to the ends of the track
+    constexpr float trackThickness = 4.0f;
+    constexpr float captionCentreY = 8.0f;
+    constexpr float trackCentreY = 38.0f;
+    constexpr float tickTop = 50.0f;
+    constexpr float tickLength = 4.0f;
+    constexpr float tickLabelCentreY = 63.0f;
+    constexpr float readoutCentreY = 87.0f;
+
+    constexpr float handleHitRadius = metrics::thumbDiameter * 0.5f + 5.0f;
+    constexpr float grabBand = 13.0f;           // how far above or below the track the pointer still acts on it
+    constexpr float fineScale = 0.1f;
+    constexpr float wheelStep = 0.12f;          // of the track, per unit of wheel movement
+
+    struct ScaleMark { float hz; const char* text; };
+    constexpr ScaleMark scaleMarks[] = { { 1000.0f, "1k" }, { 2000.0f, "2k" }, { 5000.0f, "5k" },
+                                         { 10000.0f, "10k" }, { 20000.0f, "20k" } };
+
+    float proportionOf (float hz) noexcept
+    {
+        const auto clamped = juce::jlimit (params::trackMinHz, params::trackMaxHz, hz);
+        return std::log (clamped / params::trackMinHz) / std::log (params::trackMaxHz / params::trackMinHz);
+    }
+
+    float frequencyAt (float proportion) noexcept
+    {
+        return params::trackMinHz * std::pow (params::trackMaxHz / params::trackMinHz, juce::jlimit (0.0f, 1.0f, proportion));
+    }
+
+    /** The parameters snap to three significant figures; this is one such step at hz. */
+    float stepAt (float hz) noexcept
+    {
+        return std::pow (10.0f, std::floor (std::log10 (juce::jmax (1.0f, hz))) - 2.0f);
+    }
+
+    bool isFineAdjust (const juce::ModifierKeys& mods) noexcept
+    {
+        return mods.isShiftDown() || mods.isCommandDown();
+    }
+
+    float defaultOf (const juce::RangedAudioParameter& parameter) noexcept
+    {
+        return parameter.convertFrom0to1 (parameter.getDefaultValue());
+    }
+}
+
+//==============================================================================
+/** Stands in for one handle towards assistive technology: an invisible child that
+    reports the edge as an ordinary slider with a frequency value.
+*/
+class RangeSlider::EdgeProxy final : public juce::Component
+{
+public:
+    EdgeProxy (RangeSlider& ownerToUse, bool isHighEdge)
+        : owner (ownerToUse), highEdge (isHighEdge)
+    {
+        setInterceptsMouseClicks (false, false);
+        setWantsKeyboardFocus (false);
+    }
+
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return std::make_unique<juce::AccessibilityHandler> (*this,
+                                                             juce::AccessibilityRole::slider,
+                                                             juce::AccessibilityActions(),
+                                                             juce::AccessibilityHandler::Interfaces { std::make_unique<ValueInterface> (owner, highEdge) });
+    }
+
+private:
+    class ValueInterface final : public juce::AccessibilityValueInterface
+    {
+    public:
+        ValueInterface (RangeSlider& ownerToUse, bool isHighEdge)
+            : owner (ownerToUse), highEdge (isHighEdge) {}
+
+        bool isReadOnly() const override                        { return false; }
+        double getCurrentValue() const override                 { return static_cast<double> (owner.getEdge (highEdge)); }
+        juce::String getCurrentValueAsString() const override   { return params::formatFrequency (owner.getEdge (highEdge)); }
+        void setValue (double newValue) override                { owner.setEdgeAsCompleteGesture (highEdge, static_cast<float> (newValue)); }
+        void setValueAsString (const juce::String& text) override   { setValue (static_cast<double> (params::parseFrequency (text))); }
+
+        AccessibleValueRange getRange() const override
+        {
+            return highEdge ? AccessibleValueRange ({ static_cast<double> (params::highFreqMin), static_cast<double> (params::highFreqMax) }, 100.0)
+                            : AccessibleValueRange ({ static_cast<double> (params::lowFreqMin),  static_cast<double> (params::lowFreqMax) },  100.0);
+        }
+
+    private:
+        RangeSlider& owner;
+        const bool highEdge;
+    };
+
+    RangeSlider& owner;
+    const bool highEdge;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EdgeProxy)
+};
+
+//==============================================================================
+RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& state)
+    : skin (skinToUse),
+      lowParameter (state.getParameter (params::id::lowFreq)),
+      highParameter (state.getParameter (params::id::highFreq)),
+      lowHz (params::lowFreqDefault),
+      highHz (params::highFreqDefault)
+{
+    jassert (lowParameter != nullptr && highParameter != nullptr);
+
+    setTitle ("Range");
+    setHelpText ("The frequency band that is enhanced. Drag a handle to move one edge, drag the bar between "
+                 "the handles to move both, double-click to reset.");
+    setWantsKeyboardFocus (false);
+
+    lowProxy = std::make_unique<EdgeProxy> (*this, false);
+    highProxy = std::make_unique<EdgeProxy> (*this, true);
+    lowProxy->setTitle (lowParameter != nullptr ? lowParameter->getName (64) : juce::String ("Range Low"));
+    highProxy->setTitle (highParameter != nullptr ? highParameter->getName (64) : juce::String ("Range High"));
+    addAndMakeVisible (*lowProxy);
+    addAndMakeVisible (*highProxy);
+
+    if (lowParameter != nullptr && highParameter != nullptr)
+    {
+        lowAttachment = std::make_unique<juce::ParameterAttachment> (*lowParameter,
+                                                                     [this] (float value) { lowHz = value; parameterChanged(); },
+                                                                     state.undoManager);
+        highAttachment = std::make_unique<juce::ParameterAttachment> (*highParameter,
+                                                                      [this] (float value) { highHz = value; parameterChanged(); },
+                                                                      state.undoManager);
+        lowAttachment->sendInitialUpdate();
+        highAttachment->sendInitialUpdate();
+    }
+}
+
+RangeSlider::~RangeSlider()
+{
+    endGesture();   // in case the window closes in the middle of a drag
+}
+
+//==============================================================================
+RangeSlider::Range RangeSlider::getShownRange() const noexcept
+{
+    const auto legal = params::constrainRange (lowHz, highHz);
+    return { legal.lowHz, legal.highHz };
+}
+
+juce::String RangeSlider::getReadout() const
+{
+    const auto range = getShownRange();
+
+    return params::formatFrequency (range.low)
+             + juce::String::fromUTF8 (" \xe2\x80\x93 ")     // en dash
+             + params::formatFrequency (range.high);
+}
+
+float RangeSlider::getEdge (bool highEdge) const noexcept
+{
+    const auto range = getShownRange();
+    return highEdge ? range.high : range.low;
+}
+
+float RangeSlider::getTrackLeft() const noexcept    { return trackInset; }
+float RangeSlider::getTrackRight() const noexcept   { return juce::jmax (trackInset + 1.0f, static_cast<float> (getWidth()) - trackInset); }
+float RangeSlider::getTrackY() const noexcept       { return trackCentreY; }
+
+float RangeSlider::xForProportion (float proportion) const noexcept
+{
+    return getTrackLeft() + (getTrackRight() - getTrackLeft()) * proportion;
+}
+
+float RangeSlider::proportionForX (float x) const noexcept
+{
+    return juce::jlimit (0.0f, 1.0f, (x - getTrackLeft()) / (getTrackRight() - getTrackLeft()));
+}
+
+RangeSlider::Part RangeSlider::getNearestHandle (float x) const noexcept
+{
+    const auto range = getShownRange();
+    const auto toLow = std::abs (x - xForProportion (proportionOf (range.low)));
+    const auto toHigh = std::abs (x - xForProportion (proportionOf (range.high)));
+
+    return toLow <= toHigh ? Part::low : Part::high;
+}
+
+RangeSlider::Part RangeSlider::getPartAt (juce::Point<float> position) const noexcept
+{
+    if (std::abs (position.y - getTrackY()) > grabBand)
+        return Part::none;
+
+    const auto range = getShownRange();
+    const auto lowX = xForProportion (proportionOf (range.low));
+    const auto highX = xForProportion (proportionOf (range.high));
+    const auto toLow = std::abs (position.x - lowX);
+    const auto toHigh = std::abs (position.x - highX);
+
+    if (juce::jmin (toLow, toHigh) <= handleHitRadius)
+        return toLow <= toHigh ? Part::low : Part::high;
+
+    return position.x > lowX && position.x < highX ? Part::bar : Part::none;
+}
+
+//==============================================================================
+float RangeSlider::snapLow (float hz) const noexcept
+{
+    const auto clamped = juce::jlimit (params::lowFreqMin, params::lowFreqMax, hz);
+    return lowParameter != nullptr ? lowParameter->getNormalisableRange().snapToLegalValue (clamped) : clamped;
+}
+
+float RangeSlider::snapHigh (float hz) const noexcept
+{
+    const auto clamped = juce::jlimit (params::highFreqMin, params::highFreqMax, hz);
+    return highParameter != nullptr ? highParameter->getNormalisableRange().snapToLegalValue (clamped) : clamped;
+}
+
+float RangeSlider::getLegalLow (float wantedHz, float high) const noexcept
+{
+    auto low = snapLow (juce::jmin (wantedHz, high / params::minRangeRatio));
+
+    // Snapping may have rounded up past the limit: step back down until the pair is legal.
+    for (int i = 0; i < 4 && low > params::lowFreqMin && low * params::minRangeRatio > high * 1.00001f; ++i)
+        low = snapLow (low - stepAt (low * 0.999f));
+
+    return low;
+}
+
+float RangeSlider::getLegalHigh (float wantedHz, float low) const noexcept
+{
+    auto high = snapHigh (juce::jmax (wantedHz, low * params::minRangeRatio));
+
+    // Snapping may have rounded down below the limit: step up until the pair is legal.
+    for (int i = 0; i < 4 && high < params::highFreqMax && high * 1.00001f < low * params::minRangeRatio; ++i)
+        high = snapHigh (high + stepAt (high));
+
+    return high;
+}
+
+//==============================================================================
+void RangeSlider::beginGesture (Part part)
+{
+    if (draggedPart != Part::none || lowAttachment == nullptr || highAttachment == nullptr)
+        return;
+
+    draggedPart = part;
+
+    if (part == Part::low || part == Part::bar)
+        lowAttachment->beginGesture();
+
+    if (part == Part::high || part == Part::bar)
+        highAttachment->beginGesture();
+}
+
+void RangeSlider::endGesture()
+{
+    const auto part = std::exchange (draggedPart, Part::none);
+
+    if (lowAttachment == nullptr || highAttachment == nullptr)
+        return;
+
+    if (part == Part::low || part == Part::bar)
+        lowAttachment->endGesture();
+
+    if (part == Part::high || part == Part::bar)
+        highAttachment->endGesture();
+}
+
+void RangeSlider::moveDraggedPartTo (float proportion)
+{
+    if (lowAttachment == nullptr || highAttachment == nullptr)
+        return;
+
+    const auto range = getShownRange();
+
+    switch (draggedPart)
+    {
+        case Part::low:
+            lowAttachment->setValueAsPartOfGesture (getLegalLow (frequencyAt (proportion), range.high));
+            break;
+
+        case Part::high:
+            highAttachment->setValueAsPartOfGesture (getLegalHigh (frequencyAt (proportion), range.low));
+            break;
+
+        case Part::bar:
+        {
+            // Both edges move by the same distance on the logarithmic track, which keeps their ratio.
+            const auto highestLow = juce::jmax (0.0f, juce::jmin (proportionOf (params::lowFreqMax), 1.0f - dragSpan));
+            const auto lowProportion = juce::jlimit (0.0f, highestLow, proportion);
+            const auto low = snapLow (frequencyAt (lowProportion));
+            const auto high = getLegalHigh (frequencyAt (lowProportion + dragSpan), low);
+
+            // Write the leading edge first so that the pair is legal at every moment.
+            if (low > range.low)
+            {
+                highAttachment->setValueAsPartOfGesture (high);
+                lowAttachment->setValueAsPartOfGesture (low);
+            }
+            else
+            {
+                lowAttachment->setValueAsPartOfGesture (low);
+                highAttachment->setValueAsPartOfGesture (high);
+            }
+
+            break;
+        }
+
+        case Part::none:
+            break;
+    }
+}
+
+void RangeSlider::setEdgeAsCompleteGesture (bool highEdge, float hz)
+{
+    if (lowAttachment == nullptr || highAttachment == nullptr || draggedPart != Part::none)
+        return;
+
+    const auto range = getShownRange();
+
+    if (highEdge)
+        highAttachment->setValueAsCompleteGesture (getLegalHigh (hz, range.low));
+    else
+        lowAttachment->setValueAsCompleteGesture (getLegalLow (hz, range.high));
+}
+
+//==============================================================================
+void RangeSlider::parameterChanged()
+{
+    setDescription (getReadout());
+    updateProxies();
+    repaint();
+}
+
+void RangeSlider::updateProxies()
+{
+    const auto range = getShownRange();
+    const auto size = juce::roundToInt (metrics::thumbDiameter) + 6;
+
+    const auto place = [this, size] (EdgeProxy& proxy, float hz)
+    {
+        proxy.setBounds (juce::Rectangle<int> (size, size)
+                             .withCentre ({ juce::roundToInt (xForProportion (proportionOf (hz))), juce::roundToInt (getTrackY()) }));
+
+        if (auto* handler = proxy.getAccessibilityHandler())
+            handler->notifyAccessibilityEvent (juce::AccessibilityEvent::valueChanged);
+    };
+
+    if (lowProxy != nullptr)
+        place (*lowProxy, range.low);
+
+    if (highProxy != nullptr)
+        place (*highProxy, range.high);
+}
+
+void RangeSlider::setHoveredPart (Part part)
+{
+    if (hoveredPart != part)
+    {
+        hoveredPart = part;
+        repaint();
+    }
+}
+
+void RangeSlider::resized()
+{
+    updateProxies();
+}
+
+std::unique_ptr<juce::AccessibilityHandler> RangeSlider::createAccessibilityHandler()
+{
+    return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::group);
+}
+
+//==============================================================================
+void RangeSlider::mouseMove (const juce::MouseEvent& e)
+{
+    if (draggedPart == Part::none)
+        setHoveredPart (getPartAt (e.position));
+}
+
+void RangeSlider::mouseExit (const juce::MouseEvent&)
+{
+    if (draggedPart == Part::none)
+        setHoveredPart (Part::none);
+}
+
+void RangeSlider::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || draggedPart != Part::none || lowAttachment == nullptr || highAttachment == nullptr)
+        return;
+
+    auto part = getPartAt (e.position);
+    auto jumpToPointer = false;
+
+    if (part == Part::none)
+    {
+        if (std::abs (e.position.y - getTrackY()) > grabBand)
+            return;
+
+        // A click on the track outside the range brings the nearer handle to the pointer.
+        part = getNearestHandle (e.position.x);
+        jumpToPointer = true;
+    }
+
+    const auto range = getShownRange();
+    const auto lowProportion = proportionOf (range.low);
+    const auto highProportion = proportionOf (range.high);
+
+    dragSpan = highProportion - lowProportion;
+    dragProportion = part == Part::high ? highProportion : lowProportion;
+    grabOffset = jumpToPointer ? 0.0f : e.position.x - xForProportion (dragProportion);
+    lastDragX = e.position.x;
+    fineDrag = false;
+
+    beginGesture (part);
+    setHoveredPart (part);
+
+    if (jumpToPointer)
+    {
+        dragProportion = proportionForX (e.position.x);
+        moveDraggedPartTo (dragProportion);
+    }
+}
+
+void RangeSlider::mouseDrag (const juce::MouseEvent& e)
+{
+    if (draggedPart == Part::none)
+        return;
+
+    const auto range = getShownRange();
+    const auto currentProportion = proportionOf (draggedPart == Part::high ? range.high : range.low);
+    const auto fine = isFineAdjust (e.mods);
+
+    if (fine)
+    {
+        // Relative movement at a tenth of the speed, starting from wherever the edge is now.
+        if (! fineDrag)
+            dragProportion = currentProportion;
+
+        const auto lowest = draggedPart == Part::high ? proportionOf (juce::jmax (params::highFreqMin, range.low * params::minRangeRatio)) : 0.0f;
+        const auto highest = draggedPart == Part::high ? 1.0f
+                           : draggedPart == Part::low  ? proportionOf (juce::jmin (params::lowFreqMax, range.high / params::minRangeRatio))
+                                                       : juce::jmin (proportionOf (params::lowFreqMax), 1.0f - dragSpan);
+
+        dragProportion = juce::jlimit (lowest, juce::jmax (lowest, highest),
+                                       dragProportion + (e.position.x - lastDragX) / (getTrackRight() - getTrackLeft()) * fineScale);
+    }
+    else
+    {
+        // The edge follows the pointer. After fine adjustment it is re-anchored so that it does not jump.
+        if (fineDrag)
+            grabOffset = e.position.x - xForProportion (currentProportion);
+
+        dragProportion = proportionForX (e.position.x - grabOffset);
+    }
+
+    fineDrag = fine;
+    lastDragX = e.position.x;
+    moveDraggedPartTo (dragProportion);
+}
+
+void RangeSlider::mouseUp (const juce::MouseEvent& e)
+{
+    if (draggedPart == Part::none)
+        return;
+
+    endGesture();
+    setHoveredPart (isMouseOver (true) ? getPartAt (e.position) : Part::none);
+}
+
+void RangeSlider::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || lowAttachment == nullptr || highAttachment == nullptr || draggedPart != Part::none
+        || std::abs (e.position.y - getTrackY()) > grabBand)
+        return;
+
+    const auto lowDefault = defaultOf (*lowParameter);
+    const auto highDefault = defaultOf (*highParameter);
+
+    // Leading edge first, as when dragging the bar.
+    if (lowDefault > getShownRange().low)
+    {
+        highAttachment->setValueAsCompleteGesture (highDefault);
+        lowAttachment->setValueAsCompleteGesture (lowDefault);
+    }
+    else
+    {
+        lowAttachment->setValueAsCompleteGesture (lowDefault);
+        highAttachment->setValueAsCompleteGesture (highDefault);
+    }
+}
+
+void RangeSlider::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (draggedPart != Part::none || e.mods.isAnyMouseButtonDown()
+        || std::abs (e.position.y - getTrackY()) > grabBand + 12.0f)
+    {
+        juce::Component::mouseWheelMove (e, wheel);
+        return;
+    }
+
+    const auto movement = (std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? -wheel.deltaX : wheel.deltaY)
+                              * (wheel.isReversed ? -1.0f : 1.0f);
+
+    if (std::abs (movement) < 1.0e-6f)
+        return;
+
+    const auto highEdge = getNearestHandle (e.position.x) == Part::high;
+    const auto current = getEdge (highEdge);
+    auto target = frequencyAt (proportionOf (current) + movement * wheelStep * (isFineAdjust (e.mods) ? 0.2f : 1.0f));
+
+    // Always move by at least one step of the parameter, however small the wheel movement.
+    const auto step = stepAt (current);
+
+    if (std::abs (target - current) < step)
+        target = current + (movement > 0.0f ? step : -step);
+
+    setEdgeAsCompleteGesture (highEdge, target);
+}
+
+//==============================================================================
+void RangeSlider::paint (juce::Graphics& g)
+{
+    const auto& theme = skin.getTheme();
+    const auto range = getShownRange();
+
+    const auto left = getTrackLeft();
+    const auto right = getTrackRight();
+    const auto y = getTrackY();
+    const auto lowX = xForProportion (proportionOf (range.low));
+    const auto highX = xForProportion (proportionOf (range.high));
+    const auto centreX = static_cast<float> (getWidth()) * 0.5f;
+
+    skin.drawText (g, TextRole::label, "RANGE", centreX, captionCentreY,
+                   juce::Justification::horizontallyCentred, theme.soft);
+
+    // Track, with the enhanced band lit
+    g.setColour (theme.track);
+    g.fillRoundedRectangle (left - trackThickness * 0.5f, y - trackThickness * 0.5f,
+                            right - left + trackThickness, trackThickness, trackThickness * 0.5f);
+
+    const auto barActive = hoveredPart == Part::bar || draggedPart == Part::bar;
+    const auto bandThickness = trackThickness + (barActive ? 2.0f : 0.0f);
+
+    g.setColour (theme.accent);
+    g.fillRoundedRectangle (lowX, y - bandThickness * 0.5f, highX - lowX, bandThickness, bandThickness * 0.5f);
+
+    // Frequency scale
+    const auto line = Skin::snapToPixels (g, 1.0f);
+    const auto pixelScale = Skin::getPixelScale (g);
+
+    for (const auto& mark : scaleMarks)
+    {
+        const auto x = xForProportion (proportionOf (mark.hz));
+        const auto lineX = std::round ((x - line * 0.5f) * pixelScale) / pixelScale;
+
+        g.setColour (theme.soft.withAlpha (0.5f));
+        g.fillRect (lineX, tickTop, line, tickLength);
+
+        skin.drawText (g, TextRole::tick, mark.text, x, tickLabelCentreY,
+                       juce::Justification::horizontallyCentred, theme.soft);
+    }
+
+    // Handles
+    skin.drawThumb (g, { lowX, y }, hoveredPart == Part::low || draggedPart == Part::low);
+    skin.drawThumb (g, { highX, y }, hoveredPart == Part::high || draggedPart == Part::high);
+
+    skin.drawText (g, TextRole::readout, getReadout(), centreX, readoutCentreY,
+                   juce::Justification::horizontallyCentred, theme.ink);
+}
+
+} // namespace creme::ui
