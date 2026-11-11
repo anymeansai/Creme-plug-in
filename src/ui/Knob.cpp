@@ -263,6 +263,13 @@ void KnobSlider::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
 {
     auto adjusted = wheel;
 
+   #if JUCE_MAC
+    // With Shift held, macOS reports a vertical wheel as a horizontal one. That is turned
+    // back, so that Shift + wheel moves the same way as the wheel alone.
+    if (e.mods.isShiftDown() && juce::exactlyEqual (adjusted.deltaY, 0.0f))
+        std::swap (adjusted.deltaX, adjusted.deltaY);
+   #endif
+
     if (isFineAdjust (e.mods))
     {
         adjusted.deltaX *= fineWheelScale;

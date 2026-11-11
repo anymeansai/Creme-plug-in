@@ -92,6 +92,9 @@ private:
     float grabOffset = 0.0f;                // pointer x minus the dragged edge's x when it was grabbed
     float dragSpan = 0.0f;                  // width of the range in track proportions, while dragging the bar
     float lastDragX = 0.0f;
+    float wheelTravel = 0.0f;               // wheel movement still too small to move an edge, in track proportions
+    bool wheelOnHighEdge = false;           // the edge it is meant for
+    juce::Time lastWheelTime;               // of the last wheel movement that was for an edge
 
     std::unique_ptr<EdgeProxy> lowProxy, highProxy;
 

@@ -47,7 +47,7 @@ public:
 
 private:
     void read();
-    void write();
+    void write (const char* key, const juce::String& value);
 
     juce::InterProcessLock fileLock;
     std::unique_ptr<juce::PropertiesFile> file;

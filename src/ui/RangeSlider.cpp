@@ -23,6 +23,7 @@ namespace
     constexpr float grabBand = 13.0f;           // how far above or below the track the pointer still acts on it
     constexpr float fineScale = 0.1f;
     constexpr float wheelStep = 0.12f;          // of the track, per unit of wheel movement
+    constexpr int wheelStreamGap = 100;         // milliseconds; wheel movements closer together than this are one stream
 
     struct ScaleMark { float hz; const char* text; };
     constexpr ScaleMark scaleMarks[] = { { 1000.0f, "1k" }, { 2000.0f, "2k" }, { 5000.0f, "5k" },
@@ -53,6 +54,24 @@ namespace
     float defaultOf (const juce::RangedAudioParameter& parameter) noexcept
     {
         return parameter.convertFrom0to1 (parameter.getDefaultValue());
+    }
+
+    /** How far the wheel was turned: up and to the right are positive.
+
+        With Shift held, macOS reports a vertical wheel as a horizontal one. That is turned
+        back, so that Shift + wheel moves the same way as the wheel alone.
+    */
+    float wheelMovement (const juce::ModifierKeys& mods, juce::MouseWheelDetails wheel) noexcept
+    {
+       #if JUCE_MAC
+        if (mods.isShiftDown() && juce::exactlyEqual (wheel.deltaY, 0.0f))
+            std::swap (wheel.deltaX, wheel.deltaY);
+       #else
+        juce::ignoreUnused (mods);
+       #endif
+
+        return (std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? -wheel.deltaX : wheel.deltaY)
+                   * (wheel.isReversed ? -1.0f : 1.0f);
     }
 }
 
@@ -335,6 +354,8 @@ void RangeSlider::setEdgeAsCompleteGesture (bool highEdge, float hz)
 //==============================================================================
 void RangeSlider::parameterChanged()
 {
+    wheelTravel = 0.0f;     // it was collected for the values as they were
+
     setDescription (getReadout());
     updateProxies();
     repaint();
@@ -508,22 +529,41 @@ void RangeSlider::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
         return;
     }
 
-    const auto movement = (std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? -wheel.deltaX : wheel.deltaY)
-                              * (wheel.isReversed ? -1.0f : 1.0f);
+    const auto movement = wheelMovement (e.mods, wheel);
 
     if (std::abs (movement) < 1.0e-6f)
         return;
 
     const auto highEdge = getNearestHandle (e.position.x) == Part::high;
     const auto current = getEdge (highEdge);
-    auto target = frequencyAt (proportionOf (current) + movement * wheelStep * (isFineAdjust (e.mods) ? 0.2f : 1.0f));
+    const auto position = proportionOf (current);
 
-    // Always move by at least one step of the parameter, however small the wheel movement.
-    const auto step = stepAt (current);
+    // One notch of an ordinary wheel moves the edge by a step of the parameter at least, however
+    // small the movement it reports. A trackpad or a free-spinning wheel sends a stream of small
+    // movements instead: those add up here until they amount to a step, and never run on past
+    // the ends of the track.
+    const auto isNotch = ! wheel.isSmooth && (e.eventTime - lastWheelTime).inMilliseconds() > wheelStreamGap;
+    lastWheelTime = e.eventTime;
 
-    if (std::abs (target - current) < step)
-        target = current + (movement > 0.0f ? step : -step);
+    if (highEdge != wheelOnHighEdge)
+        wheelTravel = 0.0f;
 
+    wheelOnHighEdge = highEdge;
+    wheelTravel = juce::jlimit (-position, 1.0f - position,
+                                wheelTravel + movement * wheelStep * (isFineAdjust (e.mods) ? 0.2f : 1.0f));
+
+    auto target = frequencyAt (position + wheelTravel);
+
+    // (Going down, the step is the one below this value: under a power of ten it is ten times finer.)
+    if (std::abs (target - current) < stepAt (target < current ? current * 0.999f : current))
+    {
+        if (! isNotch)
+            return;
+
+        target = movement > 0.0f ? current + stepAt (current) : current - stepAt (current * 0.999f);
+    }
+
+    wheelTravel = 0.0f;
     setEdgeAsCompleteGesture (highEdge, target);
 }
 

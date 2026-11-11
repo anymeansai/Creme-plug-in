@@ -27,16 +27,10 @@ namespace
         constexpr int smallKnobSpacing = 160;       // between the centres of Mix and Output
         constexpr int settingsButtonSize = 28;      // the Delta button is the same size
         constexpr int deltaGap = 8;                 // between the Delta button and the "Active" label
-
-        // The settings menu lives in a layer that overhangs the panel by this much. JUCE keeps
-        // a menu inside its parent, shadow margin included; with the overhang the margin can
-        // hang over the edge (where it is clipped away) and the menu's right-hand edge lines
-        // up with the settings button and the panel's margin.
-        // (JUCE's own clearance is the menu border, i.e. margin + padding, plus 6.)
-        constexpr int menuOverhang = 2 * ui::metrics::menuMargin + ui::metrics::menuPadding + 6 - padX;
+        constexpr int menuDrop = 14;                // from the settings button down to the menu's panel
     }
 
-    constexpr float bypassedAlpha = 0.45f;
+    constexpr float bypassedAlpha = 0.65f;
 
     constexpr float windowScales[] = { 0.75f, 1.0f, 1.25f, 1.5f };
     constexpr int themeMenuIdBase = 100;
@@ -44,8 +38,16 @@ namespace
     constexpr int aboutMenuId = 300;
 
     //==============================================================================
+    /** Whole per cent, except that below 10 % the tenths the parameters step in are shown
+        when there are any: "65%", "9.5%", "0.3%".
+    */
     juce::String percentText (double value)
     {
+        const auto tenths = juce::roundToInt (value * 10.0);
+
+        if (tenths > 0 && tenths < 100 && tenths % 10 != 0)
+            return juce::String (tenths / 10) + "." + juce::String (tenths % 10) + "%";
+
         return juce::String (juce::roundToInt (value)) + "%";
     }
 
@@ -237,7 +239,6 @@ namespace
         void resized() override
         {
             controls.setBounds (0, layout::controlsTop, getWidth(), getHeight() - layout::controlsTop);
-            menuLayer.setBounds (getLocalBounds().expanded (layout::menuOverhang));
 
             const auto buttonSize = layout::settingsButtonSize;
             const auto gearRight = getWidth() - layout::padX + 6;   // the icon is smaller than the button around it
@@ -250,6 +251,46 @@ namespace
 
             deltaButton.setBounds (activeSwitch.getX() - layout::deltaGap - buttonSize, layout::headerCentreY - buttonSize / 2,
                                    buttonSize, buttonSize);
+        }
+
+        /** Gets the layer ready for the settings menu and returns where to open it: an empty
+            area at a point, in screen coordinates. JUCE puts the right-hand edge of the menu's
+            window and the top of its first item at such a point, so that at every window size
+            the panel's right-hand edge lines up with the settings button's icon and the panel's
+            margin.
+        */
+        juce::Rectangle<int> prepareMenuLayer()
+        {
+            // JUCE keeps a menu inside its parent, shadow margin included, with a clearance of
+            // its own: the menu's border (margin + padding) in screen pixels, plus 6. The layer
+            // overhangs the panel by just enough for the margin to hang over the right-hand edge
+            // (where it is clipped away) when the panel is in its place.
+            const auto border = ui::metrics::menuMargin + ui::metrics::menuPadding;
+            const auto clearance = getLocalArea (nullptr, juce::Rectangle<int> (border, border)).getWidth();
+
+            menuLayer.setBounds (getLocalBounds().expanded (ui::metrics::menuMargin + 6 - layout::padX + clearance));
+
+            const juce::Point<int> corner (getWidth() - layout::padX + ui::metrics::menuMargin,
+                                           settingsButton.getBottom() + layout::menuDrop + ui::metrics::menuPadding);
+            const auto wanted = corner - menuLayer.getPosition();   // in the layer
+
+            // JUCE takes the point in whole screen pixels and turns it back into the layer's own,
+            // rounding at every scaled component on the way. Nudge it until it comes back as the
+            // wanted one. (Below 100 % a screen pixel is larger than one of the layer's, so it
+            // can still end up one out.)
+            auto target = juce::Rectangle<int>().withPosition (localPointToGlobal (corner));
+
+            for (int i = 0; i < 16; ++i)
+            {
+                const auto offset = wanted - menuLayer.getLocalArea (nullptr, target).getPosition();
+
+                if (offset.isOrigin())
+                    break;
+
+                target.translate (juce::jlimit (-1, 1, offset.x), juce::jlimit (-1, 1, offset.y));
+            }
+
+            return target;
         }
 
         /** Call after the skin's theme has changed: the type, and so the layout, may differ. */
@@ -400,6 +441,7 @@ struct Editor::Impl final : private ui::Preferences::Listener,
         // The callback owns a reference to the look-and-feel: the menu may outlive the editor by a moment.
         menu.showMenuAsync (juce::PopupMenu::Options()
                                 .withTargetComponent (content.settingsButton)
+                                .withTargetScreenArea (content.prepareMenuLayer())
                                 .withParentComponent (&content.menuLayer)
                                 .withDeletionCheck (content),
                             [safeEditor = juce::Component::SafePointer<Editor> (&editor), keepAlive = lookAndFeel] (int result)

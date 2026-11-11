@@ -24,6 +24,7 @@ ActiveSwitch::ActiveSwitch (Skin& skinToUse, juce::AudioProcessorValueTreeState&
 {
     setTitle ("Active");
     setHelpText ("Turns the effect on or off.");
+    setTooltip (getHelpText());     // what a screen reader is given as a button's description
     setToggleable (true);
     setClickingTogglesState (true);
     setToggleState (true, juce::dontSendNotification);
@@ -213,6 +214,7 @@ SettingsButton::SettingsButton (Skin& skinToUse)
 {
     setTitle ("Settings");
     setHelpText ("Theme and window size.");
+    setTooltip (getHelpText());     // what a screen reader is given as a button's description
     setWantsKeyboardFocus (true);
 }
 

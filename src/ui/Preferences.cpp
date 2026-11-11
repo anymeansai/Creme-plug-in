@@ -64,27 +64,35 @@ void Preferences::read()
         if (storedTheme == themeNames[i])
             theme = static_cast<ThemeId> (i);
 
-    windowScale = sanitiseScale (file->getDoubleValue (scaleKey, 1.0));
+    windowScale = sanitiseScale (file->getDoubleValue (scaleKey, static_cast<double> (windowScale)));
 }
 
-void Preferences::write()
+void Preferences::write (const char* key, const juce::String& value)
 {
-    // Pick up whatever another process has stored since, then lay our values on top.
-    file->reload();
-    file->setValue (themeKey, juce::String (themeNames[juce::jlimit (0, numThemes - 1, static_cast<int> (theme))]));
-    file->setValue (scaleKey, juce::String (windowScale, 3));
+    // Pick up whatever another process has stored since, and change only this one value.
+    // If an earlier choice could not be saved, the file is left out of it: what was chosen
+    // here stands for the rest of the session.
+    const auto fileIsCurrent = ! file->needsToBeSaved() && file->reload();
+
+    file->setValue (key, value);
     file->saveIfNeeded();   // failure (a read-only profile, say) just means the choice lasts for this session
+
+    // The other value is now the one from the file. Nobody is told: it is there for new windows.
+    if (fileIsCurrent)
+        read();
 }
 
 void Preferences::setTheme (ThemeId newTheme)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
-    if (newTheme == theme)
-        return;
+    if (newTheme != theme)
+    {
+        theme = newTheme;
+        write (themeKey, themeNames[juce::jlimit (0, numThemes - 1, static_cast<int> (theme))]);
+    }
 
-    theme = newTheme;
-    write();
+    // Always passed on: a look that was picked up from the file is not on show anywhere yet.
     listeners.call ([newTheme] (Listener& l) { l.themePreferenceChanged (newTheme); });
 }
 
@@ -97,7 +105,7 @@ void Preferences::setWindowScale (float newScale, bool notifyListeners)
     if (std::abs (scale - windowScale) > 1.0e-4f)
     {
         windowScale = scale;
-        write();
+        write (scaleKey, juce::String (windowScale, 3));
     }
 
     // Always passed on: a window that was resized by hand may need to snap back to the stored size.

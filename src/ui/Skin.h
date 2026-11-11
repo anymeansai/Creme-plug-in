@@ -45,7 +45,7 @@ namespace metrics
     inline constexpr float switchWidth = 34.0f;
     inline constexpr float switchHeight = 18.0f;
 
-    inline constexpr int menuMargin = 14;                // room around the menu panel for its shadow
+    inline constexpr int menuMargin = 20;                // room around the menu panel for its shadow, which fades out 19 below it
     inline constexpr int menuPadding = 5;                // inside the panel, above and below the items
 
     constexpr float knobDiameter (KnobSize size) noexcept   { return size == KnobSize::large ? largeKnobDiameter : smallKnobDiameter; }

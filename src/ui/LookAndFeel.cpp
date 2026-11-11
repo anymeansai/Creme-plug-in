@@ -16,7 +16,7 @@ namespace
     constexpr int menuMinimumPanelWidth = 176;
     constexpr float menuTextLeft = 34.0f;       // from the panel's left edge; the tick sits before it
     constexpr float menuTextRight = 22.0f;
-    constexpr float menuHeaderLeft = 15.0f;
+    constexpr float menuHeaderLeft = 34.0f;     // from the panel's left edge: in line with the items
 
     int menuBorder() noexcept
     {
@@ -215,9 +215,12 @@ void CremeLookAndFeel::drawPopupMenuSectionHeaderWithOptions (juce::Graphics& g,
                                                               const juce::String& sectionName,
                                                               const juce::PopupMenu::Options&)
 {
-    const auto row = area.toFloat().reduced (static_cast<float> (metrics::menuMargin), 0.0f);
+    // JUCE gives a header the row less the menu's border at either end, so this area starts
+    // menuPadding inside the panel.
+    const auto row = area.toFloat();
 
-    skin.drawText (g, TextRole::menuHeader, sectionName, row.getX() + menuHeaderLeft, row.getCentreY() + 1.5f,
+    skin.drawText (g, TextRole::menuHeader, sectionName,
+                   row.getX() - static_cast<float> (metrics::menuPadding) + menuHeaderLeft, row.getCentreY() + 1.5f,
                    juce::Justification::left, skin.getTheme().soft);
 }
 
