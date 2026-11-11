@@ -100,3 +100,43 @@ jobs:
           name: Creme-VST3-${{ matrix.name }}
           path: dist/*.zip
           if-no-files-found: error
+
+      # A standard macOS installer that puts the plug-in in /Library/Audio/Plug-Ins/VST3.
+      # It is not signed with a Developer ID or notarised, so macOS asks before opening it.
+      - name: Build macOS installer
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^project(Creme VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          root="$RUNNER_TEMP/pkgroot"
+          plist="$RUNNER_TEMP/components.plist"
+          pkg="installer/Creme-$version-macOS.pkg"
+          mkdir -p "$root/Library/Audio/Plug-Ins/VST3" installer
+          ditto build/Creme_artefacts/Release/VST3/Creme.vst3 "$root/Library/Audio/Plug-Ins/VST3/Creme.vst3"
+          codesign --verify --strict "$root/Library/Audio/Plug-Ins/VST3/Creme.vst3"
+
+          # Always install into the system VST3 folder (never "relocate" onto a copy found
+          # elsewhere on the disk), and allow installing over a newer version.
+          pkgbuild --analyze --root "$root" "$plist"
+          if /usr/libexec/PlistBuddy -c "Print :0:BundleIsRelocatable" "$plist" > /dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$plist"
+            /usr/libexec/PlistBuddy -c "Set :0:BundleIsVersionChecked false" "$plist"
+          fi
+          pkgbuild --root "$root" --component-plist "$plist" \
+            --identifier com.anymeans.creme.vst3 --version "$version" --install-location / "$pkg"
+
+          # Prove it: install it on this machine and validate the installed copy.
+          sudo installer -pkg "$pkg" -target /
+          installed="/Library/Audio/Plug-Ins/VST3/Creme.vst3"
+          test -f "$installed/Contents/MacOS/Creme"
+          codesign --verify --strict "$installed"
+          "./${{ matrix.pluginval_bin }}" --strictness-level 5 --validate-in-process --validate "$installed"
+
+      - name: Upload macOS installer
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Creme-Installer-macOS
+          path: installer/*.pkg
+          if-no-files-found: error

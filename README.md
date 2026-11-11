@@ -26,7 +26,17 @@ Crème only ever adds to the dry signal: it works out the "air" that a smooth sh
 
 ## Install
 
-Download the build for your system from the repository's **Actions** tab (open the latest successful *Build* run and scroll to *Artifacts*), unzip it, and copy `Creme.vst3` to:
+Downloads are on the repository's **Actions** tab: open the latest successful *Build* run and scroll to *Artifacts*.
+
+### macOS: installer
+
+Download **Creme-Installer-macOS**, unzip it and open the `.pkg`. It installs `Creme.vst3` into `/Library/Audio/Plug-Ins/VST3/`. Then rescan plug-ins in your DAW.
+
+The installer is not notarised by Apple, so macOS will not open it with a double-click the first time. Either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
+
+### Manual install (any system)
+
+Download **Creme-VST3-macOS**, **Creme-VST3-Windows** or **Creme-VST3-Linux**, unzip it, and copy `Creme.vst3` to:
 
 | System | Folder |
 | --- | --- |
@@ -36,7 +46,7 @@ Download the build for your system from the repository's **Actions** tab (open t
 
 Then rescan plug-ins in your DAW.
 
-The macOS build is not notarised. If macOS refuses to load it, clear the download quarantine flag once:
+On macOS a manually copied plug-in keeps the download quarantine flag. If the DAW refuses to load it, clear the flag once:
 
 ```sh
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Creme.vst3
