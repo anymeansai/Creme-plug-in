@@ -2,8 +2,15 @@
 
 #include "Skin.h"
 
+namespace creme
+{
+    class MeterSource;
+}
+
 namespace creme::ui
 {
+
+class PinkBalanceIndicator;
 
 /** The frequency range control: two handles on one logarithmic track from 1 kHz to
     20 kHz, setting the "lowFreq" and "highFreq" parameters.
@@ -17,6 +24,9 @@ namespace creme::ui
       - double-click a handle, or its half of the read-out, to type a value for that edge;
       - double-click the track to reset both edges to their defaults.
 
+    Beside the read-out sits the pink-balance glow (PinkBalanceIndicator); while the pointer
+    is over it, its value stands in place of the read-out.
+
     Every change goes through a juce::ParameterAttachment with a begin/end gesture,
     so host automation and undo behave. The control always draws a legal range, even
     if the host automates the two parameters into an illegal pair.
@@ -25,7 +35,8 @@ class RangeSlider final : public juce::Component,
                           private juce::TextEditor::Listener
 {
 public:
-    RangeSlider (Skin&, juce::AudioProcessorValueTreeState&);
+    /** The meter is the one the pink-balance glow shows; without one the glow stays idle. */
+    RangeSlider (Skin&, juce::AudioProcessorValueTreeState&, MeterSource* = nullptr);
     ~RangeSlider() override;
 
     static constexpr int preferredHeight = 96;
@@ -96,6 +107,12 @@ private:
     void updateProxies();
     void placeValueEditor();
 
+    // The pink-balance glow
+    void placeIndicator();
+    bool isOverIndicator (juce::Point<float>) const noexcept;
+    void setIndicatorHovered (bool);
+    void repaintReadout();
+
     void textEditorTextChanged (juce::TextEditor&) override;
     void textEditorReturnKeyPressed (juce::TextEditor&) override;
     void textEditorEscapeKeyPressed (juce::TextEditor&) override;
@@ -120,6 +137,8 @@ private:
     juce::Time lastWheelTime;               // of the last wheel movement that was for an edge
 
     std::unique_ptr<EdgeProxy> lowProxy, highProxy;
+    std::unique_ptr<PinkBalanceIndicator> pinkIndicator;
+    bool indicatorHovered = false;              // whether the pointer is over it
     std::unique_ptr<ValueEditor> valueEditor;   // there only while a value is being typed
     bool valueTyped = false;                    // whether its text has been touched
 

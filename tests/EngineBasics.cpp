@@ -390,44 +390,50 @@ CREME_TEST (channelsAreSeparateButLevelledTogether)
     auto params = defaults();
     params.creme = 1.0f;
 
-    const auto prepareAndRun = [&] (juce::AudioBuffer<float>& buffer)
+    const auto prepareAndRun = [&] (juce::AudioBuffer<float>& buffer, bool creamStage)
     {
         creme::Engine engine;
+        engine.setCreamStage (creamStage);
         engine.prepare (48000.0, 512, buffer.getNumChannels());
         test::processInBlocks (engine, buffer, params, 512);
     };
 
-    // 1. Quiet, unrelated signals left and right (the leveller is idle): each side is
-    //    exactly what a mono engine makes of it. Nothing leaks across.
+    // 1. Quiet, unrelated signals left and right (the leveller is idle). Before the cream
+    //    stage, each side is exactly what a mono engine makes of it: nothing leaks across.
+    //    With the stage, its detection is linked as well (one control for both sides), so
+    //    the sides differ from mono engines, but only in their gains: a side that is the
+    //    same as the other still gets exactly what a mono engine gives it (EngineCream.cpp).
     {
         const auto left = noise (9600, 0.01, 3), right = noise (9600, 0.01, 4);
         auto stereo = test::toStereo (left, right);
         auto monoLeft = test::toBuffer (left, 1), monoRight = test::toBuffer (right, 1);
-        prepareAndRun (stereo);
-        prepareAndRun (monoLeft);
-        prepareAndRun (monoRight);
+        prepareAndRun (stereo, false);
+        prepareAndRun (monoLeft, false);
+        prepareAndRun (monoRight, false);
 
         CHECK_LESS (test::largestDifference (stereo, 0, monoLeft, 0), 1.0e-9);
         CHECK_LESS (test::largestDifference (stereo, 1, monoRight, 0), 1.0e-9);
     }
 
+    const auto prepareAndRunAsItIs = [&] (juce::AudioBuffer<float>& buffer) { prepareAndRun (buffer, true); };
+
     // 2. A loud left and a silent right: the right stays silent.
     const auto loud = noise (9600, 0.9, 5);
     const std::vector<float> silent (9600, 0.0f);
     auto leftOnly = test::toStereo (loud, silent);
-    prepareAndRun (leftOnly);
+    prepareAndRunAsItIs (leftOnly);
     CHECK_LESS (test::peakDb (leftOnly.getReadPointer (1), 9600), -199.0);   // exact zeros read as -200
 
     // 3. The leveller listens to both sides alike: the same loud signal on the right only
     //    is treated exactly as it was on the left only.
     auto rightOnly = test::toStereo (silent, loud);
-    prepareAndRun (rightOnly);
+    prepareAndRunAsItIs (rightOnly);
     CHECK_LESS (test::largestDifference (leftOnly, 0, rightOnly, 1), 1.0e-9);
 
     // ...and it is working: the loud signal gets less lift than a mono engine without
     // the other (silent) channel would give it. Half the mean power is 3 dB less level.
     auto mono = test::toBuffer (loud, 1);
-    prepareAndRun (mono);
+    prepareAndRunAsItIs (mono);
     CHECK_GREATER (test::largestDifference (leftOnly, 0, mono, 0, 4800), 1.0e-3);
 }
 

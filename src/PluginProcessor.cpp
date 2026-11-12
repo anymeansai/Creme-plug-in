@@ -48,8 +48,14 @@ bool Processor::isBusesLayoutSupported (const BusesLayout& layouts) const
     return in == out && (out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo());
 }
 
+// The cream stage (density and sheen) is built and tested but held out of the
+// released plug-in until it has been reviewed again and listened to. With it off the
+// engine is exactly the one released before the stage. Set this to true to ship it.
+static constexpr bool creamStageShipping = false;
+
 void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    engine.setCreamStage (creamStageShipping);
     engine.prepare (sampleRate, samplesPerBlock, juce::jmax (1, getTotalNumOutputChannels()));
     setLatencySamples (engine.getLatencySamples());
 }

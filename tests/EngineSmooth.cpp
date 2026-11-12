@@ -99,51 +99,8 @@ creme::EngineParams settings (float amount, float lowHz, float highHz = 20000.0f
 //==============================================================================
 // Signals
 
-/** Noise that repeats every 2^order samples and has exactly the power spectrum asked for:
-    every FFT bin gets the power powerAt (its frequency) and a random phase. Scaled to the
-    RMS level given. */
-std::vector<float> periodicNoise (int order, double sampleRate, unsigned seed, double rmsDb,
-                                  const std::function<double (double)>& powerAt)
-{
-    const auto size = static_cast<size_t> (1) << order;
-    std::vector<Complex> spectrum (size), signal (size);
-    auto state = seed * 2654435761u + 12345u;
-
-    for (size_t bin = 1; bin < size / 2; ++bin)
-    {
-        state = state * 1664525u + 1013904223u;
-        const auto phase = 2.0 * test::pi * static_cast<double> (state >> 8) / 16777216.0;
-        const auto magnitude = std::sqrt (std::max (0.0, powerAt (static_cast<double> (bin) * sampleRate / static_cast<double> (size))));
-
-        spectrum[bin] = { static_cast<float> (magnitude * std::cos (phase)), static_cast<float> (magnitude * std::sin (phase)) };
-        spectrum[size - bin] = std::conj (spectrum[bin]);
-    }
-
-    juce::dsp::FFT (order).perform (spectrum.data(), signal.data(), true);
-
-    double sum = 0.0;
-
-    for (const auto& sample : signal)
-        sum += static_cast<double> (sample.real()) * static_cast<double> (sample.real());
-
-    const auto scale = test::dbToGain (rmsDb) / std::sqrt (sum / static_cast<double> (size));
-    std::vector<float> out (size);
-
-    for (size_t i = 0; i < size; ++i)
-        out[i] = static_cast<float> (scale * static_cast<double> (signal[i].real()));
-
-    return out;
-}
-
-/** Power per octave that changes by tiltDb per octave between 20 Hz and 20 kHz:
-    0 is pink noise, +3 is white noise. */
-std::function<double (double)> tilted (double tiltDb)
-{
-    return [tiltDb] (double frequency)
-    {
-        return frequency >= 20.0 && frequency <= 20000.0 ? std::pow (frequency, tiltDb / (10.0 * std::log10 (2.0)) - 1.0) : 0.0;
-    };
-}
+using test::periodicNoise;
+using test::tilted;
 
 /** Pink noise with a band of noise `width` octaves wide around `centre` on top of it,
     excessDb above the pink noise's own level in that band. */
@@ -210,6 +167,19 @@ std::vector<double> thirdOctaves()
 //==============================================================================
 // Running the engine
 
+/** Whether the engines made here have the cream stage (density and sheen). Smooth's own law
+    is measured on the engine as it was before the stage, where the lift Smooth starts from is
+    the curve itself: see WithoutTheCreamStage. What Smooth does on top of the stage is pinned in
+    EngineCream.cpp. */
+bool withCreamStage = true;
+
+/** For the length of a test: the engines made by process() are the engine before the stage. */
+struct WithoutTheCreamStage
+{
+    WithoutTheCreamStage()  { withCreamStage = false; }
+    ~WithoutTheCreamStage() { withCreamStage = true; }
+};
+
 /** Runs the signal through a new engine `passes` times in a row, the same on every
     channel, and returns the first channel of the last pass: for a signal that repeats,
     the last pass is the steady state. */
@@ -217,6 +187,7 @@ std::vector<float> process (const std::vector<float>& input, const creme::Engine
                             int passes = 1, int channels = 1, int blockSize = 512)
 {
     creme::Engine engine;
+    engine.setCreamStage (withCreamStage);
     engine.prepare (sampleRate, 512, channels);
     engine.setParams (params);
     engine.reset();
@@ -544,7 +515,9 @@ CREME_TEST (smoothNeverCutsTheDrySignal)
     // A steady tone is the harshest thing there is: Smooth withholds as much of its lift as
     // it ever does. However much that is, the tone never comes out below its level going
     // in: Smooth takes lift away and stops there, also around the edges of the range, where
-    // what is added is out of phase with the dry signal.
+    // what is added is out of phase with the dry signal. (Measured on the engine before the
+    // cream stage: the stage's density can take a tone next to a closed band a little under
+    // its level by itself, with Smooth or without; EngineCream.cpp keeps that small.)
     auto lowest = 100.0, mostWithheld = 0.0;
     std::string lowestAt;
 
@@ -559,7 +532,7 @@ CREME_TEST (smoothNeverCutsTheDrySignal)
             {
                 for (double frequency = 1000.0; frequency < 19000.0; frequency *= std::exp2 (1.0 / 6.0))
                 {
-                    const auto on = test::gainDbAt (settings (amount, low, high, true), 48000.0, frequency, -30.0, 1);
+                    const auto on = test::gainDbAt (settings (amount, low, high, true), 48000.0, frequency, -30.0, 1, 512, false);
 
                     if (on < lowest)
                     {
@@ -570,7 +543,7 @@ CREME_TEST (smoothNeverCutsTheDrySignal)
                     }
 
                     if (juce::exactlyEqual (low, 3000.0f) && juce::exactlyEqual (high, 20000.0f) && juce::exactlyEqual (amount, 1.0f) && frequency > 6000.0)
-                        mostWithheld = std::max (mostWithheld, test::gainDbAt (settings (amount, low, high), 48000.0, frequency, -30.0, 1) - on);
+                        mostWithheld = std::max (mostWithheld, test::gainDbAt (settings (amount, low, high), 48000.0, frequency, -30.0, 1, 512, false) - on);
                 }
             }
         }
@@ -677,7 +650,10 @@ CREME_TEST (smoothWithholdsANarrowHarshComponent)
 {
     // Pink noise with a sixth of an octave of noise 12 dB above it. On that band the lift
     // drops to under 30 % of what it is without Smooth (in dB); an octave or more away it
-    // stays where it was.
+    // stays where it was. Smooth's own law, so on the engine before the cream stage, whose
+    // density already takes some lift off such a band by itself (EngineCream.cpp).
+    const WithoutTheCreamStage today;
+
     for (const auto low : { 2000.0f, 1000.0f })
     {
         for (const auto centre : { 4500.0, 3000.0, 7000.0, 10000.0 })
@@ -778,7 +754,10 @@ CREME_TEST (smoothEasesSibilanceAndLetsGo)
 {
     // A voice with hard "s" sounds: 80 ms of noise between 7 and 9 kHz, 15 dB above the
     // vowel's own level there. During each one, at least 6 dB less is added in that band
-    // than without Smooth; 150 ms later Smooth has let go again.
+    // than without Smooth; 150 ms later Smooth has let go again. Smooth's own law, so on the
+    // engine before the cream stage, whose density already rounds such bursts by itself
+    // (EngineCream.cpp).
+    const WithoutTheCreamStage today;
     const auto sampleRate = 48000.0;
     const auto numSamples = 3 * 48000;
     const double bursts[] = { 1.0, 1.5, 2.0, 2.5 };
@@ -836,7 +815,10 @@ CREME_TEST (smoothGivesBrightMaterialLessLift)
 {
     // The brighter the input is against its own body, the less lift its top gets. White
     // noise gets at least 3 dB less at 12 kHz than pink noise of the same level, and the
-    // way there is gradual: no half dB per octave of tilt changes the lift by much.
+    // way there is gradual: no half dB per octave of tilt changes the lift by much. Smooth's
+    // own law, so on the engine before the cream stage: the stage's density has a law of its
+    // own for brightness, pinned in EngineCream.cpp.
+    const WithoutTheCreamStage today;
     std::vector<double> lifts;
 
     for (double tilt = 0.0; tilt <= 6.01; tilt += 0.5)
@@ -965,52 +947,64 @@ CREME_TEST (smoothToggleDoesNotClick)
 {
     // A 5 kHz tone loses most of its lift to Smooth. Switching Smooth on and off, slowly and
     // then faster than the transition takes, never makes a step between samples larger
-    // than the tone's own steps are without Smooth (the larger signal of the two).
-    const auto numSamples = 48000;
-    const auto input = test::sine (5000.0, test::dbToGain (-12.0), 48000.0, numSamples);
-    const auto params = settings (1.0f, 2000.0f);
-
-    const auto off = process (input, params, 48000.0, 1, 2, 256);
-    const auto on = process (input, settings (1.0f, 2000.0f, 20000.0f, true), 48000.0, 1, 2, 256);
-
-    creme::Engine engine;
-    engine.prepare (48000.0, 256, 2);
-    engine.setParams (params);
-    engine.reset();
-
-    auto buffer = test::toBuffer (input, 2);
-    auto levelWithSmoothDb = -300.0;
-
-    for (int start = 0, block = 0; start < numSamples; start += 256, ++block)
+    // than the tone's own steps are without Smooth (the larger signal of the two). On the
+    // engine before the cream stage, and on the engine with it, where the stage's density
+    // has already taken part of a lone tone's lift before Smooth starts.
+    for (const auto cream : { false, true })
     {
-        // Roughly every 100 ms in the first half second, every 16 ms after that.
-        auto now = params;
-        now.smooth = block < 94 ? (block / 20) % 2 == 1 : (block / 3) % 2 == 1;
+        withCreamStage = cream;
+        const auto numSamples = 48000;
+        const auto input = test::sine (5000.0, test::dbToGain (-12.0), 48000.0, numSamples);
+        const auto params = settings (1.0f, 2000.0f);
 
-        const auto length = std::min (256, numSamples - start);
-        juce::AudioBuffer<float> view (buffer.getArrayOfWritePointers(), 2, start, length);
-        engine.setParams (now);
-        engine.process (view);
+        const auto off = process (input, params, 48000.0, 1, 2, 256);
+        const auto on = process (input, settings (1.0f, 2000.0f, 20000.0f, true), 48000.0, 1, 2, 256);
 
-        // The last block before Smooth is switched off again: the transition has finished.
-        if (block == 39 || block == 79)
-            levelWithSmoothDb = std::max (levelWithSmoothDb, test::peakDb (view.getReadPointer (0), length));
+        creme::Engine engine;
+        engine.setCreamStage (cream);
+        engine.prepare (48000.0, 256, 2);
+        engine.setParams (params);
+        engine.reset();
+
+        auto buffer = test::toBuffer (input, 2);
+        auto levelWithSmoothDb = -300.0;
+
+        for (int start = 0, block = 0; start < numSamples; start += 256, ++block)
+        {
+            // Roughly every 100 ms in the first half second, every 16 ms after that.
+            auto now = params;
+            now.smooth = block < 94 ? (block / 20) % 2 == 1 : (block / 3) % 2 == 1;
+
+            const auto length = std::min (256, numSamples - start);
+            juce::AudioBuffer<float> view (buffer.getArrayOfWritePointers(), 2, start, length);
+            engine.setParams (now);
+            engine.process (view);
+
+            // The last block before Smooth is switched off again: the transition has finished.
+            if (block == 39 || block == 79)
+                levelWithSmoothDb = std::max (levelWithSmoothDb, test::peakDb (view.getReadPointer (0), length));
+        }
+
+        const auto stepOff = largestStep (off.data(), 4800, numSamples);
+        const auto stepOn = largestStep (on.data(), 4800, numSamples);
+        NOTE ((cream ? "with the cream stage" : "before the cream stage") << ": largest step " << stepOff << " without Smooth, "
+              << stepOn << " with, " << largestStep (buffer.getReadPointer (0), 4800, numSamples) << " while it is switched on and off");
+
+        for (int channel = 0; channel < 2; ++channel)
+            CHECK_LESS (largestStep (buffer.getReadPointer (channel), 4800, numSamples), 1.001 * std::max (stepOff, stepOn));
+
+        // Smooth really did take most of the tone's lift away each time: the tone is nearly
+        // 9 dB up without it before the stage, and with the stage, which has taken part of
+        // that already, Smooth still takes more than 4 dB.
+        const auto levelOffDb = test::peakDb (off.data() + 24000, 24000), levelOnDb = test::peakDb (on.data() + 24000, 24000);
+        const auto taken = cream ? 4.0 : 5.0;
+        NOTE ("    the tone's level: " << levelOffDb << " dBFS without Smooth, " << levelOnDb << " dBFS with");
+        CHECK_LESS (levelOnDb, levelOffDb - taken);
+        CHECK_LESS (levelWithSmoothDb, levelOffDb - taken);
+        CHECK_GREATER (levelOnDb, -12.1);       // and never below the tone going in
     }
 
-    const auto stepOff = largestStep (off.data(), 4800, numSamples);
-    const auto stepOn = largestStep (on.data(), 4800, numSamples);
-    NOTE ("largest step: " << stepOff << " without Smooth, " << stepOn << " with, "
-                           << largestStep (buffer.getReadPointer (0), 4800, numSamples) << " while it is switched on and off");
-
-    for (int channel = 0; channel < 2; ++channel)
-        CHECK_LESS (largestStep (buffer.getReadPointer (channel), 4800, numSamples), 1.001 * std::max (stepOff, stepOn));
-
-    // Smooth really did take most of the tone's lift away each time: the tone is nearly
-    // 9 dB up without it.
-    const auto levelOffDb = test::peakDb (off.data() + 24000, 24000), levelOnDb = test::peakDb (on.data() + 24000, 24000);
-    NOTE ("the tone's level: " << levelOffDb << " dBFS without Smooth, " << levelOnDb << " dBFS with");
-    CHECK_LESS (levelOnDb, levelOffDb - 5.0);
-    CHECK_LESS (levelWithSmoothDb, levelOffDb - 5.0);
+    withCreamStage = true;
 }
 
 CREME_TEST (smoothFollowsMovingControlsWithoutZipperNoise)
@@ -1070,89 +1064,7 @@ CREME_TEST (smoothFollowsMovingControlsWithoutZipperNoise)
 namespace
 {
 
-/** A dense set of tones on whole numbers of Hz, 36 to the octave from 100 Hz to 20 kHz,
-    with random phases: a signal with a noise-like spectrum that repeats every second and
-    is exactly the same signal at every sample rate. powerAt gives the power per octave. */
-struct Tones
-{
-    std::vector<double> frequency, amplitude, phase;
-
-    Tones (const std::function<double (double)>& powerAt, double rmsDb, unsigned seed)
-    {
-        auto state = seed * 2654435761u + 12345u;
-        double total = 0.0;
-
-        for (int i = 0; ; ++i)
-        {
-            const auto f = std::round (100.0 * std::exp2 (i / 36.0));
-
-            if (f > 20000.0)
-                break;
-
-            state = state * 1664525u + 1013904223u;
-            frequency.push_back (f);
-            amplitude.push_back (std::sqrt (powerAt (f)));
-            phase.push_back (2.0 * test::pi * static_cast<double> (state >> 8) / 16777216.0);
-            total += 0.5 * powerAt (f);
-        }
-
-        for (auto& a : amplitude)
-            a *= test::dbToGain (rmsDb) / std::sqrt (total);
-    }
-
-    /** One second of the signal: one period. */
-    std::vector<float> render (double sampleRate) const
-    {
-        std::vector<double> sum (static_cast<size_t> (sampleRate), 0.0);
-
-        for (size_t tone = 0; tone < frequency.size(); ++tone)
-        {
-            const auto step = 2.0 * test::pi * frequency[tone] / sampleRate;
-            const auto stepCos = std::cos (step), stepSin = std::sin (step);
-            auto re = amplitude[tone] * std::cos (phase[tone]), im = amplitude[tone] * std::sin (phase[tone]);
-
-            for (auto& sample : sum)
-            {
-                sample += im;
-                const auto next = re * stepCos - im * stepSin;
-                im = im * stepCos + re * stepSin;
-                re = next;
-            }
-        }
-
-        return { sum.begin(), sum.end() };
-    }
-
-    /** The power of the tones between lowHz and highHz in one second of a signal. */
-    double power (const float* samples, double sampleRate, double lowHz, double highHz) const
-    {
-        const auto length = static_cast<int> (sampleRate);
-        double total = 0.0;
-
-        for (const auto f : frequency)
-        {
-            if (f < lowHz || f >= highHz)
-                continue;
-
-            const auto step = 2.0 * test::pi * f / sampleRate;
-            const auto stepCos = std::cos (step), stepSin = std::sin (step);
-            double re = 1.0, im = 0.0, sumRe = 0.0, sumIm = 0.0;
-
-            for (int i = 0; i < length; ++i)
-            {
-                sumRe += static_cast<double> (samples[i]) * re;
-                sumIm += static_cast<double> (samples[i]) * im;
-                const auto next = re * stepCos - im * stepSin;
-                im = im * stepCos + re * stepSin;
-                re = next;
-            }
-
-            total += sumRe * sumRe + sumIm * sumIm;
-        }
-
-        return total;
-    }
-};
+using test::Tones;
 
 /** What Smooth withholds from the tones in each third-octave band, 2 kHz to 16 kHz, in dB
     of the added signal. `period` is one second of the tones at this sample rate; the
@@ -1196,6 +1108,10 @@ CREME_TEST (smoothIsTheSameAtEverySampleRate)
     // hears a spectrum next to Nyquist exactly as its analog original would. A harsh band
     // at 10 kHz comes out half a dB apart between 44.1 kHz and 192 kHz; the limit checked
     // for it is 0.75 dB.
+    //
+    // Smooth's own law, so on the engine before the cream stage; the stage at four sample
+    // rates is in EngineCream.cpp.
+    const WithoutTheCreamStage today;
     struct Case { const char* name; std::function<double (double)> spectrum; float lowHz; double limit; };
 
     const Case cases[] = { { "harsh band at 3 kHz", pinkWithHarshBand (3000.0, 12.0), 1000.0f, 0.5 },

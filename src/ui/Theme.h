@@ -60,6 +60,12 @@ struct Theme
     juce::Colour smoothAccent;      // stands in for the accent while Smooth is on
     CapFinish cap;
 
+    // The pink-balance glow beside the range's read-out: the dot when it is not lit, and the
+    // warm tints it takes past the curve. Lit, it is in the accent.
+    juce::Colour pinkIdle, pinkAmber, pinkRed;
+    float pinkHalo = 0.5f;          // opacity of the glow around the lit dot, at its centre
+    float pinkHeart = 0.8f;         // and of the brighter heart of the dot
+
     // Settings menu
     juce::Colour menuBackground, menuEdge, menuHighlight;
     Shadow menuShadow;

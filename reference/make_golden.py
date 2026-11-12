@@ -5,6 +5,10 @@
 
 The C++ engine tests (tests/EngineReference.cpp) compare the plug-in's engine with
 these numbers: frequency responses, and short stretches of output for a known input.
+The cream stage (density and sheen) is on in every waveform case except those marked
+"cream": false, which are the engine as it was before the stage (the reference with
+CREAM = False, the engine with setCreamStage (false)).  The frequency responses are the
+static curve of the lift, which the stage does not change.
 Needs numpy and scipy.
 """
 import json
@@ -76,19 +80,24 @@ def response_cases():
 
 
 def waveform_case(name, sr, channels, count, amplitude, first, start, stride, switch_at=-1, second=None,
-                  tone_hz=0.0, tone_amplitude=0.0):
+                  tone_hz=0.0, tone_amplitude=0.0, cream=True):
     x = noise(count, amplitude)
-    if tone_hz > 0.0:   # a narrow component sticking out of the noise, for Smooth to find
+    if tone_hz > 0.0:   # a narrow component sticking out of the noise, for Smooth (or the sheen) to find
         x = x + tone(count, sr, tone_hz, tone_amplitude)
     x = x.astype(np.float64)
     x = np.tile(x, (channels, 1))
-    engine = ref.Engine(sr, channels)
-    engine.set_params(first, snap=True)
-    if switch_at >= 0:
-        y = np.concatenate([engine.process_block(x[:, :switch_at]),
-                            (engine.set_params(second), engine.process_block(x[:, switch_at:]))[1]], axis=1)
-    else:
-        y = engine.process_block(x)
+    was = ref.CREAM
+    ref.CREAM = cream
+    try:
+        engine = ref.Engine(sr, channels)
+        engine.set_params(first, snap=True)
+        if switch_at >= 0:
+            y = np.concatenate([engine.process_block(x[:, :switch_at]),
+                                (engine.set_params(second), engine.process_block(x[:, switch_at:]))[1]], axis=1)
+        else:
+            y = engine.process_block(x)
+    finally:
+        ref.CREAM = was
     case = dict(name=name, sampleRate=sr, channels=channels, numSamples=count, noiseAmplitude=amplitude,
                 first=first, switchAt=switch_at, start=start, stride=stride,
                 samples=[round(float(v), 7) for v in y[0, start::stride]])
@@ -97,6 +106,8 @@ def waveform_case(name, sr, channels, count, amplitude, first, start, stride, sw
     if tone_hz > 0.0:
         case['toneHz'] = tone_hz
         case['toneAmplitude'] = tone_amplitude
+    if not cream:   # left out when on, like Delta and Smooth
+        case['cream'] = False
     return case
 
 
@@ -133,6 +144,17 @@ def waveform_cases():
         # Smooth switched off again while the amount and the range move: everything glides.
         waveform_case('smoothOff', 48000, 2, 9600, 0.1, params(0.9, 4000.0, 20000.0, smooth=True), 4800, 8,
                       switch_at=4800, second=params(0.5, 2500.0, 14000.0), tone_hz=6000.0, tone_amplitude=0.1),
+        # The sheen: a tone in the octave below the range over quiet noise, stereo, at a rate where the
+        # generator runs at twice the sample rate ...
+        waveform_case('sheen', 44100, 2, 8820, 0.002, params(1.0, 8000.0, 20000.0), 6000, 2,
+                      tone_hz=4500.0, tone_amplitude=0.25),
+        # ... and at one where it runs at the sample rate, with the amount coming up from zero.
+        waveform_case('sheenHigh', 192000, 1, 19200, 0.002, params(0.0, 10000.0, 20000.0), 9600, 8,
+                      switch_at=4800, second=params(0.9, 10000.0, 20000.0), tone_hz=6000.0, tone_amplitude=0.25),
+        # The engine as it was before the cream stage (the reference with CREAM = False).
+        waveform_case('loudToday', 48000, 1, 4800, 0.5, params(1.0, 6000.0, 20000.0), 4000, 1, cream=False),
+        waveform_case('smoothToday', 48000, 1, 9600, 0.1, params(1.0, 3000.0, 20000.0, smooth=True), 7200, 4,
+                      tone_hz=5000.0, tone_amplitude=0.08, cream=False),
     ]
 
 

@@ -10,6 +10,9 @@
 //   creme-<look>-delta.png             the representative state with Delta on
 //   creme-<look>-smooth.png            the representative state with Smooth on
 //   creme-<look>-smooth-bypassed.png   the same, bypassed
+//   creme-<look>-pink-near.png         the representative state, the pink-balance glow reading 0 dB (on the curve)
+//   creme-<look>-pink-dark.png         the same, reading -6 dB (darker than pink)
+//   creme-<look>-pink-over.png         the same, reading +4 dB (past the curve)
 //   creme-<look>-menu.png              with the settings menu open
 //   creme-<look>-help.png              with the how-to open
 //   creme-<look>-edit.png              while a value is being typed
@@ -17,12 +20,14 @@
 //   creme-<look>-150.png               window at 150 %, one image pixel per logical pixel
 //   creme-<look>-75.png                window at 75 %, one image pixel per logical pixel
 //
-// The first ten are rendered at <pixel-scale> image pixels per logical pixel
+// The first thirteen are rendered at <pixel-scale> image pixels per logical pixel
 // (default 2, i.e. as on a HiDPI display). Smooth is off in all but the two that show it
-// on, and the how-to is closed in all but the one that shows it.
+// on, the how-to is closed in all but the one that shows it, and the pink-balance glow has
+// no reading (its idle state) in all but the three that give it one.
 //
 // On Linux run it under a virtual display:  xvfb-run -a CremeSnapshot out
 
+#include "Metering.h"
 #include "Parameters.h"
 #include "ui/Editor.h"
 #include "ui/RangeSlider.h"
@@ -31,12 +36,16 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <iostream>
+#include <utility>
 
 namespace
 {
 
-/** The smallest processor that can own the plug-in's parameter tree. */
-class ParameterHost final : public juce::AudioProcessor
+/** The smallest processor that can own the plug-in's parameter tree, with a meter that
+    reads whatever it is told to.
+*/
+class ParameterHost final : public juce::AudioProcessor,
+                            public creme::MeterSource
 {
 public:
     ParameterHost() : state (*this, nullptr, "CremeState", creme::params::createLayout()) {}
@@ -59,7 +68,12 @@ public:
     void getStateInformation (juce::MemoryBlock&) override {}
     void setStateInformation (const void*, int) override {}
 
+    creme::Metering getMetering() const noexcept override       { return reading; }
+    void setMeteringWanted (bool wanted) noexcept override      { metersWanted += wanted ? 1 : -1; }
+
     juce::AudioProcessorValueTreeState state;
+    creme::Metering reading;        // no reading (inactive) unless a snapshot sets one
+    int metersWanted = 0;           // requests for readings not yet given up
 };
 
 bool writePng (const juce::Image& image, const juce::File& file)
@@ -129,6 +143,14 @@ void setWindowScale (creme::Editor& editor, float scale)
 
 int main (int argc, char* argv[])
 {
+   #if JUCE_LINUX || JUCE_BSD
+    // The pink-balance snapshots put the window on screen for a moment. A virtual display has
+    // no window manager, and X then rejects some of the window's properties: as a standalone
+    // app, JUCE installs X error handlers that let that pass, where Xlib's own would end the
+    // process. (No application object is ever created from this.)
+    juce::JUCEApplicationBase::createInstance = [] () -> juce::JUCEApplicationBase* { return nullptr; };
+   #endif
+
     const juce::ScopedJuceInitialiser_GUI gui;
 
     const auto outputDir = juce::File::getCurrentWorkingDirectory()
@@ -198,6 +220,22 @@ int main (int argc, char* argv[])
 
             setRepresentativeState (host.state, false);
             pump (50);
+
+            // The pink-balance glow asks for readings only while it is on screen, and shows
+            // the first one it gets there at once.
+            for (const auto& [suffix, db] : { std::pair ("-pink-near", 0.0f), std::pair ("-pink-dark", -6.0f), std::pair ("-pink-over", 4.0f) })
+            {
+                host.reading = { db, true };
+                editor.addToDesktop (0);
+                editor.setVisible (true);
+                pump (200);
+                save (base + suffix, pixelScale);
+
+                editor.removeFromDesktop();
+                editor.setVisible (false);
+                host.reading = {};
+                pump (50);
+            }
 
             // The settings menu opens inside the editor, so it is part of the snapshot.
             if (auto* settings = dynamic_cast<juce::Button*> (findComponentWithId (editor, "settings")))
@@ -275,6 +313,12 @@ int main (int argc, char* argv[])
 
     // Deliver anything still queued (a closing menu, for instance) before JUCE shuts down.
     pump (50);
+
+    if (host.metersWanted != 0)
+    {
+        std::cerr << "The editor asked for meter readings " << host.metersWanted << " more time(s) than it gave them up" << std::endl;
+        ok = false;
+    }
 
     return ok ? 0 : 1;
 }

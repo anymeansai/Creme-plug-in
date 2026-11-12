@@ -4,6 +4,7 @@
 #include "HelpPanel.h"
 #include "Knob.h"
 #include "LookAndFeel.h"
+#include "Metering.h"
 #include "Parameters.h"
 #include "Preferences.h"
 #include "RangeSlider.h"
@@ -111,17 +112,17 @@ namespace
     }
 
     //==============================================================================
-    /** The knobs, the range slider and the Smooth switch: the part of the window that dims
-        when bypassed.
+    /** The knobs, the range slider (with the pink-balance glow) and the Smooth switch: the
+        part of the window that dims when bypassed.
     */
     class Controls final : public juce::Component
     {
     public:
-        Controls (ui::Skin& skin, juce::AudioProcessorValueTreeState& state)
+        Controls (ui::Skin& skin, juce::AudioProcessorValueTreeState& state, MeterSource* meterSource)
             : cremeKnob (ui::KnobSize::large, juce::String::fromUTF8 ("CR\xc3\x88ME")),
               mixKnob (ui::KnobSize::small, "MIX"),
               outputKnob (ui::KnobSize::small, "OUTPUT"),
-              range (skin, state),
+              range (skin, state, meterSource),
               smoothSwitch (skin, state)
         {
             setInterceptsMouseClicks (false, true);
@@ -209,12 +210,12 @@ namespace
     class Content final : public juce::Component
     {
     public:
-        Content (ui::Skin& skinToUse, juce::AudioProcessorValueTreeState& state)
+        Content (ui::Skin& skinToUse, juce::AudioProcessorValueTreeState& state, MeterSource* meterSource)
             : deltaButton (skinToUse, state),
               activeSwitch (skinToUse, state),
               helpButton (skinToUse),
               settingsButton (skinToUse),
-              controls (skinToUse, state),
+              controls (skinToUse, state, meterSource),
               helpPanel (skinToUse),
               skin (skinToUse)
         {
@@ -392,7 +393,7 @@ struct Editor::Impl final : private ui::Preferences::Listener,
     Impl (Editor& owner, juce::AudioProcessorValueTreeState& state)
         : editor (owner),
           lookAndFeel (std::make_shared<ui::CremeLookAndFeel>()),
-          content (lookAndFeel->getSkin(), state)
+          content (lookAndFeel->getSkin(), state, dynamic_cast<MeterSource*> (&owner.processor))   // there may be no meter
     {
         theme = preferences->getTheme();
         lookAndFeel->setTheme (theme);

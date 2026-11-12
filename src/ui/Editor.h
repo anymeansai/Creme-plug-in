@@ -16,7 +16,8 @@ enum class ThemeId
 
 inline constexpr int numThemes = 3;
 
-/** The plug-in window. Depends only on the parameter tree, not on the processor class.
+/** The plug-in window. Depends only on the parameter tree and, if the processor offers one,
+    its meter (creme::MeterSource), not on the processor class.
 
     The interface is designed at baseWidth x baseHeight and scaled as a whole, so the
     window keeps that aspect ratio at every size. The look and the window size are

@@ -72,6 +72,9 @@ CREME_TEST (latencyIsZero)
 
 CREME_TEST (responseMatchesTheReference)
 {
+    // The lift itself, measured with sines on the engine before the cream stage: the stage
+    // judges every band against the body of the signal, so a lone sine is not the curve with it
+    // (curveOnPinkMatchesTheReference measures the engine as it is, with a pink probe).
     const auto golden = loadGolden();
     const auto* cases = golden["response"].getArray();
     CHECK_MSG (cases != nullptr && cases->size() > 0, "tests/data/golden.json is missing or empty");
@@ -92,7 +95,7 @@ CREME_TEST (responseMatchesTheReference)
             const auto frequency = static_cast<double> (frequencies[i]);
 
             // Small signal, well under the leveller's knee.
-            const auto measured = test::gainDbAt (params, sampleRate, frequency, -60.0);
+            const auto measured = test::gainDbAt (params, sampleRate, frequency, -60.0, 2, 512, false);
 
             // The reference's own digital response: the implementation must be the same filter.
             CHECK_MSG (std::abs (measured - static_cast<double> (digital[i])) < 0.03,
@@ -105,6 +108,57 @@ CREME_TEST (responseMatchesTheReference)
                                     << static_cast<double> (analog[i]) << " dB");
         }
     }
+}
+
+CREME_TEST (curveOnPinkMatchesTheReference)
+{
+    // The engine as it is, cream stage and all, with a pink-balanced probe at -40 dBFS: the
+    // curve a pink balance gets is the lift's own (the stage's density reads 0 dB on every
+    // comparison there), within 0.15 dB of the reference's digital response and 0.3 dB of the
+    // analog one, at every sample rate and frequency in the golden data (K2 allows 0.3 dB to
+    // 18 kHz). The phase is the same as before the stage: no latency, no look-ahead.
+    const auto golden = loadGolden();
+    const auto* cases = golden["response"].getArray();
+    CHECK_MSG (cases != nullptr && cases->size() > 0, "tests/data/golden.json is missing or empty");
+
+    if (cases == nullptr)
+        return;
+
+    double worstDigital = 0.0, worstPhase = 0.0;
+
+    for (const auto& c : *cases)
+    {
+        const auto sampleRate = static_cast<double> (c["sampleRate"]);
+        const auto params = paramsFrom (c);
+        const auto& digital = *c["digitalDb"].getArray();
+        const auto& analog = *c["analogDb"].getArray();
+        std::vector<double> frequencies;
+
+        for (const auto& f : *c["frequencies"].getArray())
+            frequencies.push_back (static_cast<double> (f));
+
+        const auto withStage = test::probeResponse (params, sampleRate, frequencies, -40.0, true);
+        const auto before = test::probeResponse (params, sampleRate, frequencies, -40.0, false);
+
+        for (size_t i = 0; i < frequencies.size(); ++i)
+        {
+            const auto measured = test::gainToDb (std::abs (withStage[i]));
+            const auto expected = static_cast<double> (digital[static_cast<int> (i)]);
+            const auto phase = std::abs (std::arg (withStage[i] / before[i])) * 180.0 / test::pi;
+            worstDigital = std::max (worstDigital, std::abs (measured - expected));
+            worstPhase = std::max (worstPhase, phase);
+
+            CHECK_MSG (std::abs (measured - expected) < 0.15,
+                       describe (c) << " at " << frequencies[i] << " Hz on pink: " << measured << " dB, reference " << expected << " dB");
+            CHECK_MSG (std::abs (measured - static_cast<double> (analog[static_cast<int> (i)])) < 0.3,
+                       describe (c) << " at " << frequencies[i] << " Hz on pink: " << measured << " dB, analog "
+                                    << static_cast<double> (analog[static_cast<int> (i)]) << " dB");
+            CHECK_MSG (phase < 1.0, describe (c) << " at " << frequencies[i] << " Hz: the phase moved by " << phase << " degrees");
+        }
+    }
+
+    CHECK_LESS (worstDigital, 0.15);
+    CHECK_LESS (worstPhase, 1.0);
 }
 
 CREME_TEST (waveformMatchesTheReference)
@@ -130,9 +184,13 @@ CREME_TEST (waveformMatchesTheReference)
         const auto name = c["name"].toString().toStdString();
 
         // The reference changes parameters on a sample; the block size here divides switchAt.
+        // Cases marked "cream": false are the engine as it was before the cream stage.
+        const auto withCream = ! (c.hasProperty ("cream") && ! static_cast<bool> (c["cream"]));
+
         for (const auto blockSize : { 64, 480 })
         {
             creme::Engine engine;
+            engine.setCreamStage (withCream);
             engine.prepare (sampleRate, 512, channels);
             engine.setParams (first);
             engine.reset();
@@ -173,34 +231,43 @@ CREME_TEST (waveformMatchesTheReference)
 
 CREME_TEST (amountIsEvenInDecibels)
 {
-    // The plateau lift is 11 dB x Creme: each quarter turn adds the same number of dB.
+    // The plateau lift is 11 dB x Creme: each quarter turn adds the same number of dB. With
+    // the cream stage, for a pink balance: the curve of the knob itself.
     for (const auto amount : { 0.25f, 0.5f, 0.75f, 1.0f })
     {
         creme::EngineParams params;
         params.creme = amount;
         params.lowHz = 3000.0f;
 
-        CHECK_NEAR (test::gainDbAt (params, 96000.0, 20000.0, -60.0), 11.0 * amount, 0.25);
+        CHECK_NEAR (test::pinkResponseDb (params, 96000.0, { 20000.0 }, -60.0)[0], 11.0 * amount, 0.25);
+        CHECK_NEAR (test::gainDbAt (params, 96000.0, 20000.0, -60.0, 2, 512, false), 11.0 * amount, 0.25);
     }
 }
 
 CREME_TEST (edgesAreTheHalfLiftPoints)
 {
-    // Open top: half the lift (in dB) on the low handle.
+    // Open top: half the lift (in dB) on the low handle. With the cream stage, for a pink
+    // balance (a lone sine is judged against the body it lacks), and before the stage with
+    // sines, which is the lift itself.
     creme::EngineParams open;
     open.creme = 1.0f;
     open.lowHz = 5000.0f;
-    CHECK_NEAR (test::gainDbAt (open, 48000.0, 5000.0, -60.0), 5.5, 0.1);
+    CHECK_NEAR (test::pinkResponseDb (open, 48000.0, { 5000.0 }, -60.0)[0], 5.5, 0.1);
+    CHECK_NEAR (test::gainDbAt (open, 48000.0, 5000.0, -60.0, 2, 512, false), 5.5, 0.1);
 
     // Closed band: half the lift on both handles, the full lift in between, nothing far above.
     creme::EngineParams band;
     band.creme = 1.0f;
     band.lowHz = 2000.0f;
     band.highHz = 10000.0f;
-    CHECK_NEAR (test::gainDbAt (band, 96000.0, 2000.0, -60.0), 5.5, 0.1);
-    CHECK_NEAR (test::gainDbAt (band, 96000.0, 10000.0, -60.0), 5.5, 0.1);
-    CHECK_NEAR (test::gainDbAt (band, 96000.0, 4472.0, -60.0), 11.0, 0.3);
-    CHECK_NEAR (test::gainDbAt (band, 96000.0, 40000.0, -60.0), 0.0, 0.5);
+    const auto onPink = test::pinkResponseDb (band, 96000.0, { 2000.0, 10000.0, 4472.0, 40000.0 }, -60.0);
+    CHECK_NEAR (onPink[0], 5.5, 0.1);
+    CHECK_NEAR (onPink[1], 5.5, 0.1);
+    CHECK_NEAR (onPink[2], 11.0, 0.3);
+    CHECK_NEAR (test::gainDbAt (band, 96000.0, 2000.0, -60.0, 2, 512, false), 5.5, 0.1);
+    CHECK_NEAR (test::gainDbAt (band, 96000.0, 10000.0, -60.0, 2, 512, false), 5.5, 0.1);
+    CHECK_NEAR (test::gainDbAt (band, 96000.0, 4472.0, -60.0, 2, 512, false), 11.0, 0.3);
+    CHECK_NEAR (test::gainDbAt (band, 96000.0, 40000.0, -60.0), 0.0, 0.5);       // above the probe: a sine, with the stage
 }
 
 CREME_TEST (closingTheTopIsGradual)
@@ -233,11 +300,25 @@ CREME_TEST (smallSignalsAreLevelIndependent)
     creme::EngineParams params;
     params.creme = 1.0f;
 
+    // The lift and the leveller under its knee: before the cream stage, with sines.
     for (const auto frequency : { 6000.0, 12000.0 })
     {
-        const auto quiet = test::gainDbAt (params, 48000.0, frequency, -80.0);
-        CHECK_NEAR (test::gainDbAt (params, 48000.0, frequency, -60.0), quiet, 0.02);
-        CHECK_NEAR (test::gainDbAt (params, 48000.0, frequency, -45.0), quiet, 0.02);
+        const auto quiet = test::gainDbAt (params, 48000.0, frequency, -80.0, 2, 512, false);
+        CHECK_NEAR (test::gainDbAt (params, 48000.0, frequency, -60.0, 2, 512, false), quiet, 0.02);
+        CHECK_NEAR (test::gainDbAt (params, 48000.0, frequency, -45.0, 2, 512, false), quiet, 0.02);
+    }
+
+    // With the stage, for a pink balance from -70 dBFS (near the stage's noise-floor guard) to
+    // -40 dBFS: every comparison the stage makes is a ratio.
+    const std::vector<double> frequencies { 6000.0, 8000.0, 12000.0, 16000.0 };
+    const auto quiet = test::pinkResponseDb (params, 48000.0, frequencies, -70.0);
+
+    for (const auto level : { -55.0, -40.0 })
+    {
+        const auto louder = test::pinkResponseDb (params, 48000.0, frequencies, level);
+
+        for (size_t i = 0; i < frequencies.size(); ++i)
+            CHECK_NEAR (louder[i], quiet[i], 0.05);
     }
 }
 
@@ -262,30 +343,50 @@ CREME_TEST (levellerEasesLoudBrightSignals)
 
 CREME_TEST (addsNoHarmonicsOrAliases)
 {
-    // The design is linear apart from a slow gain: a steady tone stays a single tone.
-    for (const auto sampleRate : { 44100.0, 96000.0 })
+    // The design is linear apart from slow gains and the sheen: a steady tone in the octave
+    // below the range comes out as itself and its second harmonic inside the range (at the
+    // sheen's level, 40 to 52 dB under it at full amount), and nothing else: no third
+    // harmonic, no alias, nothing below the range. Before the cream stage, a single tone.
+    for (const auto cream : { true, false })
     {
-        for (const auto level : { 0.05, 0.9 })
+        for (const auto sampleRate : { 44100.0, 96000.0 })
         {
-            creme::EngineParams params;
-            params.creme = 1.0f;
+            for (const auto level : { 0.05, 0.9 })
+            {
+                creme::EngineParams params;
+                params.creme = 1.0f;
+                params.lowHz = 6000.0f;
 
-            // A tone on the centre of an FFT bin, so the window does not smear it.
-            const auto order = 15;
-            const auto frequency = std::round (5000.0 * (1 << order) / sampleRate) * sampleRate / (1 << order);
-            const auto settle = static_cast<int> (0.5 * sampleRate);
-            const auto input = test::sine (frequency, level, sampleRate, settle + (1 << order));
+                // A tone on the centre of an FFT bin, so the window does not smear it.
+                const auto order = 15;
+                const auto frequency = std::round (5000.0 * (1 << order) / sampleRate) * sampleRate / (1 << order);
+                const auto settle = static_cast<int> (0.5 * sampleRate);
+                const auto input = test::sine (frequency, level, sampleRate, settle + (1 << order));
 
-            creme::Engine engine;
-            engine.prepare (sampleRate, 512, 2);
-            engine.setParams (params);
-            engine.reset();
+                creme::Engine engine;
+                engine.setCreamStage (cream);
+                engine.prepare (sampleRate, 512, 2);
+                engine.setParams (params);
+                engine.reset();
 
-            auto buffer = test::toBuffer (input, 2);
-            test::processInBlocks (engine, buffer, params, 512);
+                auto buffer = test::toBuffer (input, 2);
+                test::processInBlocks (engine, buffer, params, 512);
 
-            const auto spectrum = test::spectrumDb (buffer.getReadPointer (0) + settle, order);
-            CHECK_LESS (test::loudestOtherBinDb (spectrum, sampleRate, { frequency }, 12), -100.0);
+                const auto spectrum = test::spectrumDb (buffer.getReadPointer (0) + settle, order);
+                const auto toneDb = test::loudestOtherBinDb (spectrum, sampleRate, {}, 0);
+
+                if (cream)
+                {
+                    const auto binHz = sampleRate / (1 << order);
+                    const auto second = spectrum[static_cast<size_t> (std::lround (2.0 * frequency / binHz))] - toneDb;
+                    CHECK_MSG (second < -40.0 && second > -52.0, sampleRate << " Hz, level " << level << ": second harmonic " << second << " dB");
+                    CHECK_LESS (test::loudestOtherBinDb (spectrum, sampleRate, { frequency, 2.0 * frequency }, 12), -100.0);
+                }
+                else
+                {
+                    CHECK_LESS (test::loudestOtherBinDb (spectrum, sampleRate, { frequency }, 12), -100.0);
+                }
+            }
         }
     }
 }
@@ -474,18 +575,34 @@ CREME_TEST (lowSampleRatesScaleTheRange)
     params.lowHz = 16000.0f;
     params.highHz = 20000.0f;
 
+    // (The curve, so measured for a pink balance with the cream stage, and with sines before it.)
+    const auto near44 = test::pinkResponseDb (params, 44056.0, { 8000.0, 14000.0, 18000.0 }, -60.0);
+    const auto at44 = test::pinkResponseDb (params, 44100.0, { 8000.0, 14000.0, 18000.0 }, -60.0);
+
+    for (size_t i = 0; i < near44.size(); ++i)
+        CHECK_NEAR (near44[i], at44[i], 0.1);
+
     for (const auto frequency : { 8000.0, 14000.0, 18000.0 })
-        CHECK_NEAR (test::gainDbAt (params, 44056.0, frequency, -60.0),
-                    test::gainDbAt (params, 44100.0, frequency, -60.0), 0.1);
+        CHECK_NEAR (test::gainDbAt (params, 44056.0, frequency, -60.0, 2, 512, false),
+                    test::gainDbAt (params, 44100.0, frequency, -60.0, 2, 512, false), 0.1);
 
     // At 22.05 kHz the same setting is the same curve an octave down.
+    const auto at22 = test::pinkResponseDb (params, 22050.0, { 4000.0, 7000.0, 9000.0 }, -60.0);
+    const auto twiceAt44 = test::pinkResponseDb (params, 44100.0, { 8000.0, 14000.0, 18000.0 }, -60.0);
+
+    for (size_t i = 0; i < at22.size(); ++i)
+        CHECK_NEAR (at22[i], twiceAt44[i], 0.1);
+
     for (const auto frequency : { 4000.0, 7000.0, 9000.0 })
-        CHECK_NEAR (test::gainDbAt (params, 22050.0, frequency, -60.0),
-                    test::gainDbAt (params, 44100.0, 2.0 * frequency, -60.0), 0.1);
+        CHECK_NEAR (test::gainDbAt (params, 22050.0, frequency, -60.0, 2, 512, false),
+                    test::gainDbAt (params, 44100.0, 2.0 * frequency, -60.0, 2, 512, false), 0.1);
 
     // Settings that fit under Nyquist are not moved at all.
     params.lowHz = 3000.0f;
     params.highHz = 6000.0f;
-    CHECK_NEAR (test::gainDbAt (params, 32000.0, 3000.0, -60.0), 5.5, 0.15);
-    CHECK_NEAR (test::gainDbAt (params, 32000.0, 6000.0, -60.0), 5.5, 0.15);
+    const auto at32 = test::pinkResponseDb (params, 32000.0, { 3000.0, 6000.0 }, -60.0);
+    CHECK_NEAR (at32[0], 5.5, 0.15);
+    CHECK_NEAR (at32[1], 5.5, 0.15);
+    CHECK_NEAR (test::gainDbAt (params, 32000.0, 3000.0, -60.0, 2, 512, false), 5.5, 0.15);
+    CHECK_NEAR (test::gainDbAt (params, 32000.0, 6000.0, -60.0, 2, 512, false), 5.5, 0.15);
 }

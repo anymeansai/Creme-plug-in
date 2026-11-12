@@ -8,6 +8,7 @@ A high-frequency "air" enhancer plug-in (VST3). One big knob adds open, smooth t
 | --- | --- |
 | **Crème** | The main amount, 0–100 %. At 0 % the plug-in is transparent. |
 | **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the band that is enhanced. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. Double-click a handle or the read-out to type a value. |
+| **Pink balance (glow)** | The small dot just right of the range read-out. It lights up as the air Crème adds meets a pink-noise balance with the rest of the track, dims while there is room for more (it is dark from about 9 dB below the balance), and turns warm, amber and then soft red, once you have gone past it. Point at it to read the number in place of the read-out. With no signal, or bypassed, it rests dim. |
 | **Mix** | Blends the processed signal with the dry signal. |
 | **Output** | Output trim, −24 to +12 dB. |
 | **Smooth** | Holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level. It never cuts the original signal. Off by default. |
@@ -31,9 +32,10 @@ The numbers below follow published advice from mixing and mastering engineers (s
    - **Already bright, or the "s" sounds jump out:** move the low handle up to 14–16 kHz.
    - **Below about 8 kHz** you are lifting presence (4–6 kHz) and then the zone where harshness lives (2–5 kHz). Use less, and turn Smooth on.
 4. **Or lift a band.** Pull the high handle down to lift only between the handles, for presence without extra hiss on top.
-5. **Turn Smooth on** when the lift brings out a piercing note, a hard "s" or cymbal fizz. It holds the lift back just there.
-6. **Check with Delta.** Press the triangle to hear only what Crème adds. If what you hear is spitty or fizzy, move the low handle up, turn Crème down, or turn Smooth on.
-7. **Match the level.** Brighter sounds better when it is also louder. Pull Output down until switching Active off and on keeps the same loudness, then judge.
+5. **Watch the glow next to the range.** It lights up as the air you add meets a pink-noise balance with the rest of the track; warm means you have gone past it. Point at it to see the number.
+6. **Turn Smooth on** when the lift brings out a piercing note, a hard "s" or cymbal fizz. It holds the lift back just there.
+7. **Check with Delta.** Press the triangle to hear only what Crème adds. If what you hear is spitty or fizzy, move the low handle up, turn Crème down, or turn Smooth on.
+8. **Match the level.** Brighter sounds better when it is also louder. Pull Output down until switching Active off and on keeps the same loudness, then judge.
 
 Where the numbers come from:
 
@@ -112,7 +114,7 @@ ctest --test-dir build -C Release --output-on-failure
 | Path | Contents |
 | --- | --- |
 | `src/dsp/` | The audio engine. No UI code. |
-| `src/ui/` | The editor, the three looks, the range slider, the how-to and the settings menu. |
+| `src/ui/` | The editor, the three looks, the range slider and its pink-balance glow, the how-to and the settings menu. |
 | `src/Parameters.*` | Parameter ids, ranges and defaults shared by both. |
 | `src/PluginProcessor.*` | The host-facing plug-in: parameters, state, bypass, latency. |
 | `tests/` | Engine tests. |

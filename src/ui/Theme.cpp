@@ -51,6 +51,12 @@ namespace
         t.cap.pointer = rgb (0x3b2616);
         t.cap.pointerWidth = 3.0f;
 
+        t.pinkIdle = rgba (138, 106, 72, 0.30f);
+        t.pinkAmber = rgb (0xec8a1c);
+        t.pinkRed = rgb (0xd2493a);
+        t.pinkHalo = 0.55f;
+        t.pinkHeart = 0.4f;
+
         t.menuBackground = rgb (0xfbf3e2);
         t.menuEdge = rgb (0xdcc79f);
         t.menuHighlight = rgb (0xc9862f).withAlpha (0.20f);
@@ -99,6 +105,12 @@ namespace
         t.cap.pointer = rgb (0x3d3b3a);
         t.cap.pointerWidth = 2.0f;
 
+        t.pinkIdle = rgba (160, 156, 152, 0.38f);
+        t.pinkAmber = rgb (0xf4ab45);
+        t.pinkRed = rgb (0xec6658);
+        t.pinkHalo = 0.65f;
+        t.pinkHeart = 0.35f;
+
         t.menuBackground = rgb (0xffffff);
         t.menuEdge = rgb (0xebe8e3);
         t.menuHighlight = rgb (0xf2a9b8).withAlpha (0.24f);
@@ -146,6 +158,12 @@ namespace
         t.cap.smoothGlow = shadow (0.0f, 40.0f, rgba (180, 196, 207, 0.42f));
         t.cap.pointer = rgb (0x2a211c);
         t.cap.pointerWidth = 3.0f;
+
+        t.pinkIdle = rgba (164, 143, 115, 0.30f);
+        t.pinkAmber = rgb (0xeea03a);
+        t.pinkRed = rgb (0xe45c49);
+        t.pinkHalo = 0.5f;
+        t.pinkHeart = 0.85f;
 
         t.menuBackground = rgb (0x30261f);
         t.menuEdge = rgb (0x4a3c31);

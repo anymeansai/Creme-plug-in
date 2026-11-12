@@ -54,6 +54,12 @@ public:
     /** Constant latency in samples at the prepared sample rate. The design has none. */
     int getLatencySamples() const noexcept;
 
+    /** The cream stage (density and sheen) is part of the chain unless this turns it off.
+        Off, the engine is exactly what it was before the stage, for comparisons in the tests;
+        the plug-in turns it off until the stage ships (see PluginProcessor.cpp).
+        Takes effect at the next prepare() or reset(). */
+    void setCreamStage (bool enabled) noexcept;
+
     /** Turns the measurement behind getMetering() on or off. Any thread (an atomic flag);
         it takes effect within one control period of process(). While it is off the
         measurement costs nothing, and on or off it never changes the audio. */

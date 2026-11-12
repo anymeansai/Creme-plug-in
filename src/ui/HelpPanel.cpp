@@ -41,6 +41,9 @@ namespace
           "14\xe2\x80\x93" "16\xc2\xa0kHz. Below 8\xc2\xa0kHz: use less." },
         { "Lift a band instead",
           "by pulling the high handle down." },
+        { "Watch the glow next to the range:",
+          "it lights up as the air you add meets a pink-noise balance with the rest of the track; "
+          "warm means you have gone past it." },
         { "Turn Smooth on",
           "to keep the lift off anything already harsh." },
         { "Press the triangle (Delta)",

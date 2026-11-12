@@ -15,11 +15,15 @@
 //                                   equal signals
 //   c   = leveller (air)            a slow, channel-linked gain on the added signal only: unity
 //                                   below its knee, it eases the lift on loud, bright events
-//   air = air - depth * sum (w[k] * band[k] (air))
-//                                   Smooth: the lift is withheld where the input is already
-//                                   harsh (see below). depth is 1 with Smooth on and 0 with it
-//                                   off, smoothed like the mix; while it is exactly 0 this
-//                                   step is not run at all
+//   q   = sheenGain * creme * sheen (x) / c
+//   air = air + S3 (S2 (S1 (q))) - q
+//                                   the sheen (see below): second harmonics of the octave below
+//                                   the range, through a copy of the lift with its own state
+//   air = common * (air + sum (w[k] * band[k] (air)))
+//                                   the density and Smooth (see below): one plain gain for what
+//                                   all bands have in common, and a band-pass gain on each band
+//                                   for what differs; with neither at work, common is 1 and the
+//                                   w[k] are 0
 //   y   = (dry * x + mix * c * air) * outputGain
 //                                   dry is 1, or 0 in Delta mode, where only what is added is
 //                                   heard; it is smoothed like the mix and the output gain
@@ -70,7 +74,59 @@
 // the engine remembers that it was on. (Listening after Smooth, the leveller would hand
 // back up to 2 dB of what Smooth had just withheld, to every band alike.)
 //
-// There is no look-ahead and no oversampling: the latency is zero.
+// The cream stage: density and sheen, both on the added signal only, both scaled by the amount
+// and exactly nothing at Creme = 0, with no control of their own. reference/creme_reference.py
+// (CREAM, CreamControl, SheenDesign) is the same stage; every constant below is explained there.
+//
+// Density. Quiet high-frequency detail is lifted more than loud highs, loud peaks less, judged
+// only against the signal itself. With the stage the bank above runs all the time, and once per
+// control period every band k gets an amount m[k] (1 = the knob's own lift): the band behaves as
+// if the knob stood at m[k] x its setting. All levels are levels of the input (as Smooth's) in dB:
+//
+//   L   the band's level: the largest of its quick level (two poles, 6 x 3 / f seconds, within
+//       1-20 ms), its 20 ms level M and its neighbours' 50 ms levels less 2 dB per band (spill)
+//   Q   the quick level alone;  O its own usual level (a one-second average of Q in dB, quicker once
+//       Q has stayed 8 dB over it for 150 ms, following Q up at once for 30 ms after silence or
+//       after the band was outside the lift);  T its programme level (M, up at once, down 1.5 s)
+//   P   the programme: Smooth's body (up at once, down in 1.5 s);  N the body sounding now (20 ms)
+//
+//   loud    = knee (Q - O, 8, 14) (1 - knee (P - Q, 15, 25))         a peak against its own level
+//   down    = max (6/11 knee (L - P, 1, 9), 4.5/11 loud)              steadily bright, or a peak
+//   dark    = knee (N - L, 0, 10) (1 - loud)
+//   exposed = knee (L - N, 6, 12) knee (P - L, 6, 16) knee ((P - N) - (T - M), 3, 9) (1 - loud) recent
+//                                                                     quiet top-only moments
+//   up      = max (dark, exposed) (1 - knee (P - Q, 30, 42))          not a noise floor
+//   conf    = 1 - knee (T - P, 8, 18)                                 a track with little body: nominal
+//   wanted  = 1 + conf (3/11 up - down);  m follows it down in 1 ms, up in 60 ms after 8 ms
+//   gain[k] = (10^(G m / 20) - 1) / (10^(G / 20) - 1),  G = 11 dB x Creme
+//
+// ("recent" is 1 until the body has been 6 dB under the programme for 1 s, 0 after 2 s. The third
+// factor of exposed: the body has fallen further under its programme level than the band has under
+// its own, as in a breath or a tail; a fade lowers both alike and is not taken for quiet detail.) What the
+// bands have in common, their gains weighted by the power added in each over 300 ms, is applied as
+// one plain gain to everything added; only the rest goes through the bank, Smooth's share with it:
+//
+//   e[k] = gain[k] / common x (1 - depth x withheld[k]) - 1,  at most 0.4 x (most[k] / 0.95)^2
+//          above 0 (a band-pass raises the level only where the added signal is in phase with
+//          the dry one) and at least -most[k] below;  w[k] = e[k] |e[k]| / sum (overlap |e|)
+//
+// Pink noise reads 0 dB on every comparison: m = 1, and the curve is the knob's own.
+//
+// Sheen. The input through a band-pass on the octave below the range (4th-order Butterworth
+// high-pass at 0.45 x the low edge, 2nd-order low-pass at the low edge or 10 kHz), below 80 kHz
+// at twice the sample rate (elliptic half-band filters made of two all-pass chains, up and down),
+// split into two signals a and b 90 degrees apart (two all-pass chains, 300 Hz to 20 kHz):
+//
+//   e = max (a^2 + b^2, keep x e),  sheen = (a^2 - b^2) / sqrt (e + floor^2)
+//
+// The square of the analytic signal: second harmonics and sum tones only (no third, no difference
+// tones, nothing that aliases at the doubled rate), and divided by its own envelope (down in
+// 100 ms), so the harmonic's ratio to its source does not depend on the level. It is divided by
+// the leveller's gain (which listens to the lift of the input alone) and lifted by its own copy of
+// the lift, so the lift's curve, range and amount shape it, and it goes through the bank with
+// everything else, where Smooth can withhold it. Every filter is minimum phase.
+//
+// There is no look-ahead: the latency is zero.
 //
 // The meter. A side measurement for the interface, run only while it is asked for; it reads
 // the signals above and writes none of them. It listens to y as it would be with the dry
@@ -167,6 +223,65 @@ namespace
     constexpr double withholdAttack  = 0.005;     // the withheld amount rises quickly ...
     constexpr double withholdRelease = 0.040;     //   ... and falls more slowly
 
+    // The cream stage: density (dB are of plateau lift at Creme = 100 %, in proportion below)
+    constexpr double densityUpDb     = 3.0;       // the most a band's lift grows ...
+    constexpr double densityDownDb   = 6.0;       //   ... shrinks where the band is steadily bright ...
+    constexpr double densityPeakDb   = 4.5;       //   ... and shrinks for a loud peak
+    constexpr double brightLowDb     = 1.0;       // band over the programme's pink balance: the cut starts ...
+    constexpr double brightHighDb    = 9.0;       //   ... and is complete
+    constexpr double darkHighDb      = 10.0;      // band under the balance of the body sounding now: all the extra lift
+    constexpr double exposedLowDb    = 6.0;       // band over the body sounding now: a top-only moment ...
+    constexpr double exposedHighDb   = 12.0;
+    constexpr double quietLowDb      = 6.0;       //   ... that is quiet detail this far under the programme's balance
+    constexpr double quietHighDb     = 16.0;
+    constexpr double fellLowDb       = 3.0;       //   ... while the body has fallen this much further under its
+    constexpr double fellHighDb      = 9.0;       //   programme level than the band under its own (a fade: both alike)
+    constexpr double gapDb           = 6.0;       // the body has gone when it is this far under the programme ...
+    constexpr double gapLowTime      = 1.0;       //   ... and top-only moments stop being detail after this long (s) ...
+    constexpr double gapHighTime     = 2.0;       //   ... to this long
+    constexpr double floorLowDb      = 30.0;      // noise guard: a band this far under the programme's balance loses
+    constexpr double floorHighDb     = 42.0;      //   its extra lift, all of it here
+    constexpr double spreadDb        = 2.0;       // spill: a band is as loud as its neighbour less this, per band
+    constexpr double quickBandTime   = 6.0;       // quick detector: bandwidth x time constant (two poles) ...
+    constexpr double quickMinTime    = 0.001;     //   ... kept within these (s)
+    constexpr double quickMaxTime    = 0.020;
+    constexpr double spillTime       = 0.050;     // the level a band spills into its neighbours
+    constexpr double weightTime      = 0.300;     // the common gain weighs the bands by the power added lately
+    constexpr double moreMost        = 0.4;       // a band gets at most this much more than the common gain
+    constexpr double amountAttack    = 0.001;     // m moves down quickly ...
+    constexpr double amountHold      = 0.008;     //   ... waits this long after it last moved down ...
+    constexpr double amountRelease   = 0.060;     //   ... and moves up slowly
+    constexpr double ownTime         = 1.0;       // the band's own usual level (an average in dB) ...
+    constexpr double ownSnapTime     = 0.150;     //   ... catches up once the band has stayed ownLowDb over it this long ...
+    constexpr double ownFastTime     = 0.050;     //   ... with this time constant
+    constexpr double ownAcquireTime  = 0.030;     // after silence or blindness it follows the band up for this long
+    constexpr double blindFraction   = 1.0e-3;    // a band whose pink reference after the lift is this far under
+                                                  //   the most-lifted band's is outside the lift: not a level of the input
+    constexpr double ownLowDb        = 8.0;       // over its own usual level: a band starts to be a loud peak ...
+    constexpr double ownHighDb       = 14.0;      //   ... and is one fully
+    constexpr double peakGateLowDb   = 15.0;      // unless it is this far under the programme's balance (counts less) ...
+    constexpr double peakGateHighDb  = 25.0;      //   ... or this far (not at all: a breath is not a peak)
+    constexpr double bodyLowDb       = 8.0;       // a band's programme level this far over the programme's balance: a
+    constexpr double bodyHighDb      = 18.0;      //   track with little body, and here the density stands down
+
+    // The cream stage: sheen
+    constexpr double sheenGain       = 0.0145;    // the harmonic's level against its source's envelope, at 100 %
+    constexpr double sheenHighPassRatio = 0.45;   // source band: 4th-order high-pass at this x the low edge ...
+    constexpr double sheenLowPassHz  = 10000.0;   //   ... 2nd-order low-pass at the low edge or here
+    constexpr double sheenTopRatio   = 0.45;      // neither above this x the sample rate
+    constexpr double sheenEnvelopeTime = 0.100;   // the envelope falls with this time constant
+    constexpr double sheenFloor      = 1.0e-5;    // added to it: below -100 dBFS the sheen fades away
+    constexpr double sheenOversampleBelow = 80000.0;  // twice the sample rate below this
+    constexpr int    halfbandCount   = 7;         // half-band all-pass coefficients ...
+    constexpr double halfbandTransition = 0.02;   //   ... transition band +- this x the doubled rate
+    constexpr int    splitterCount   = 5;         // 90-degree pair: 2 x this + 1 first-order sections ...
+    constexpr double splitterLowHz   = 300.0;     //   ... from here ...
+    constexpr double splitterHighHz  = 20000.0;   //   ... to here
+    constexpr int    allpassLanes    = 4;         // two chains for each channel of a pair
+    constexpr int    maxAllpass      = 8;         // sections in the longer chain, at most
+    constexpr float  butterworthK[2] = { 1.8477590650225735f, 0.7653668647301796f };   // 4th order
+    constexpr float  butterworthK2   = 1.4142135623730951f;                           // 2nd order
+
     // The meter: the lifted range of the output against a pink-noise balance with its body
     constexpr double meterTopHz        = 20000.0; // with the top open the range ends here,
     constexpr double meterTopRatio     = 0.45;    //   or at this x the sample rate; no edge is above it
@@ -207,8 +322,21 @@ namespace
     constexpr int    auditionStates = 8;          // two high-pass and two low-pass sections
 
     constexpr int dryIndex    = gainIndex + 1;           // the level of the dry signal
-    constexpr int depthIndex  = dryIndex + 1;            // and the depth of Smooth
-    constexpr int numCoefs    = depthIndex + 1;
+    constexpr int depthIndex  = dryIndex + 1;            // and the depth of Smooth,
+    constexpr int sheenHighPassIndex = depthIndex + 1;   // the sheen's corners (tan (pi f / sr)),
+    constexpr int sheenLowPassIndex  = sheenHighPassIndex + 1;
+    constexpr int cremeIndex  = sheenLowPassIndex + 1;   // and the amount, which scales the sheen
+    constexpr int numCoefs    = cremeIndex + 1;
+    constexpr int numSheenSections = 3;                  // its source band: two high-pass sections, one low-pass
+
+    // The sheen's state for a pair of channels, in one block of floats
+    constexpr int sheenSourceStates = 2 * 2 * numSheenSections;              // per channel, two per section
+    constexpr int sheenChainStates  = 2 * maxAllpass * allpassLanes;         // x[n-1] and y[n-1] of every section
+    constexpr int sheenUpAt         = sheenSourceStates;
+    constexpr int sheenDownAt       = sheenUpAt + sheenChainStates;
+    constexpr int sheenSplitAt      = sheenDownAt + sheenChainStates;
+    constexpr int sheenEnvelopeAt   = sheenSplitAt + sheenChainStates;
+    constexpr int sheenPairStates   = sheenEnvelopeAt + 2;
 
     static_assert (std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
                    "the meter is read without locks");
@@ -592,6 +720,139 @@ namespace
 
         return juce::jlimit (0.0, 1.0, 1.0 - v);
     }
+
+    /** Coefficients of an elliptic half-band filter made of two all-pass chains, in closed form:
+        H (z) = (A0 (z^2) + z^-1 A1 (z^2)) / 2, A0 from the even-numbered coefficients and A1 from
+        the odd ones, each section (c + z^-2) / (1 + c z^-2). Pass band up to (1/4 - transition)
+        of the sample rate, stop band from (1/4 + transition). Writes `count` coefficients. */
+    void halfbandCoefs (int count, double transition, double* out) noexcept
+    {
+        const auto k = std::pow (std::tan ((1.0 - 2.0 * transition) * pi / 4.0), 2.0);
+        const auto kk = std::pow (1.0 - k * k, 0.25);
+        const auto e = 0.5 * (1.0 - kk) / (1.0 + kk);
+        const auto e4 = e * e * e * e;
+        const auto q = e * (1.0 + e4 * (2.0 + e4 * (15.0 + 150.0 * e4)));
+        const auto order = 2.0 * count + 1.0;
+
+        for (int index = 0; index < count; ++index)
+        {
+            const auto c = index + 1.0;
+            auto numerator = 0.0, denominator = 0.0, sign = 1.0;
+
+            for (int i = 0; i < 64; ++i, sign = -sign)     // a handful of terms reach 1e-100
+            {
+                const auto term = std::pow (q, i * (i + 1.0)) * std::sin ((2.0 * i + 1.0) * c * pi / order) * sign;
+                numerator += term;
+
+                if (std::abs (term) < 1.0e-100)
+                    break;
+            }
+
+            sign = -1.0;
+
+            for (int i = 1; i < 64; ++i, sign = -sign)
+            {
+                const auto term = std::pow (q, static_cast<double> (i) * i) * std::cos (2.0 * i * c * pi / order) * sign;
+                denominator += term;
+
+                if (std::abs (term) < 1.0e-100)
+                    break;
+            }
+
+            numerator *= std::pow (q, 0.25);
+            denominator += 0.5;
+            const auto ww = (numerator / denominator) * (numerator / denominator);
+            const auto x = std::sqrt ((1.0 - ww * k) * (1.0 - ww / k)) / (1.0 + ww);
+            out[index] = (1.0 - x) / (1.0 + x);
+        }
+    }
+
+    /** Two chains of first-order all-pass sections (p - s) / (p + s) whose outputs are 90 degrees
+        apart over a band of the given ratio (top / bottom), centred on 1 rad/s: the half-band design
+        moved to the analog axis. count is odd: count + 1 poles in the first chain, count in the
+        second, each in ascending order. */
+    void phaseSplitterPoles (int count, double ratio, double* first, double* second) noexcept
+    {
+        double coefs[maxAllpass] = {};
+        halfbandCoefs (count, std::atan (1.0 / std::sqrt (ratio)) / pi, coefs);
+        int numFirst = 0, numSecond = 0;
+        second[numSecond++] = 1.0;
+
+        for (int i = 0; i < count; ++i)
+        {
+            const auto r = std::sqrt (coefs[i]);
+            auto* chain = i % 2 == 0 ? first : second;
+            auto& size = i % 2 == 0 ? numFirst : numSecond;
+            chain[size++] = (1.0 - r) / (1.0 + r);
+            chain[size++] = (1.0 + r) / (1.0 - r);
+        }
+
+        // A plain insertion sort: std::sort on these short arrays makes GCC 13 warn about
+        // an out-of-bounds read that cannot happen (its 16-element fast path).
+        const auto sortAscending = [] (double* values, int size) noexcept
+        {
+            for (int i = 1; i < size; ++i)
+                for (int j = i; j > 0 && values[j] < values[j - 1]; --j)
+                    std::swap (values[j], values[j - 1]);
+        };
+
+        sortAscending (first, numFirst);
+        sortAscending (second, numSecond);
+    }
+
+    /** Sections y[n] = c (x[n] - y[n-1]) + x[n-1] in two chains for each channel of a pair, run
+        side by side, one lane each, so that the compiler can use one vector for all four: lane 0
+        is the left channel's first chain, 1 its second, 2 and 3 the same on the right. The longer
+        chain's last sections run alone. */
+    struct AllpassChains
+    {
+        float coef[maxAllpass][allpassLanes] = {};
+        int together = 0, alone = 0, aloneLane = 0;
+
+        void set (const double* first, int numFirst, const double* second, int numSecond) noexcept
+        {
+            together = std::min (numFirst, numSecond);
+            alone = std::max (numFirst, numSecond) - together;
+            aloneLane = numFirst >= numSecond ? 0 : 1;
+
+            for (int j = 0; j < maxAllpass; ++j)
+                for (int l = 0; l < allpassLanes; ++l)
+                    coef[j][l] = static_cast<float> (l % 2 == 0 ? (j < numFirst ? first[j] : 0.0)
+                                                                : (j < numSecond ? second[j] : 0.0));
+        }
+
+        /** One sample through every lane: v in, v out. The state is x[n-1] for every section and
+            lane, then y[n-1] for every section and lane. */
+        void run (float* state, float* v) const noexcept
+        {
+            auto* x1 = state;
+            auto* y1 = state + maxAllpass * allpassLanes;
+
+            for (int j = 0; j < together; ++j)
+            {
+                for (int l = 0; l < allpassLanes; ++l)
+                {
+                    const auto at = j * allpassLanes + l;
+                    const auto out = coef[j][l] * (v[l] - y1[at]) + x1[at];
+                    x1[at] = v[l];
+                    y1[at] = out;
+                    v[l] = out;
+                }
+            }
+
+            for (int j = together; j < together + alone; ++j)
+            {
+                for (int l = aloneLane; l < allpassLanes; l += 2)
+                {
+                    const auto at = j * allpassLanes + l;
+                    const auto out = coef[j][l] * (v[l] - y1[at]) + x1[at];
+                    x1[at] = v[l];
+                    y1[at] = out;
+                    v[l] = out;
+                }
+            }
+        }
+    };
 } // namespace
 
 //==============================================================================
@@ -644,9 +905,15 @@ struct Engine::Impl
         power.assign (perTick, 0.0f);
         levelGain.assign (perTick, 0.0f);
         coefRamp.assign (numCoefs * perTick, 0.0f);
-        a1Ramp.assign (numSections * perTick, 0.0f);
+        a1Ramp.assign ((numSections + numSheenSections) * perTick, 0.0f);
 
         prepareSmooth();
+        prepareCream();
+        sheenState.assign (static_cast<size_t> ((numChannels + 1) / 2) * sheenPairStates, 0.0f);
+        sheenLift1.assign (numSections * perChannel, 0.0f);
+        sheenLift2.assign (numSections * perChannel, 0.0f);
+        sheenAir.assign (perChannel * perTick, 0.0f);
+        sheenScale.assign (perTick, 0.0f);
         bandState1.assign (numBands * perChannel, 0.0f);
         bandState2.assign (numBands * perChannel, 0.0f);
         bandEnergy.assign (numBands * perChannel, 0.0f);
@@ -668,10 +935,16 @@ struct Engine::Impl
         targets now, and whatever the next setParams call brings. */
     void reset() noexcept
     {
+        cream = creamWanted;
         clearSignalState();
         countdown = 0;
         snapToTargets();
         snapNextParams = true;
+    }
+
+    void setCreamStage (bool enabled) noexcept
+    {
+        creamWanted = enabled;
     }
 
     void setParams (const EngineParams& p) noexcept
@@ -777,8 +1050,16 @@ private:
         levelCurrent = levelTarget = 1.0f;
         levelStep = 0.0f;
         clearSmooth();
+        clearSheen();
         clearAudition();
         clearMeter();
+    }
+
+    /** The sheen as it is before it has heard anything. */
+    void clearSheen() noexcept
+    {
+        for (auto* states : { &sheenState, &sheenLift1, &sheenLift2, &sheenAir })
+            std::fill (states->begin(), states->end(), 0.0f);
     }
 
     void clearAudition() noexcept
@@ -797,9 +1078,19 @@ private:
         {
             bandLevel[b] = withheld[b] = 0.0;
             bandWeight[b] = bandWeightTarget[b] = bandWeightStep[b] = 0.0f;
+
+            // the density's detectors and amounts
+            quick1[b] = quick[b] = recentPower[b] = spill[b] = programme[b] = 0.0;
+            own[b] = dbPerNeper * std::log (levelFloor);
+            bandAmount[b] = 1.0;
+            holdTicks[b] = risenTicks[b] = acquireTicks[b] = 0;
+            armed[b] = true;
         }
 
         bodyLevel = body = 0.0;
+        bodyGone = 0.0;
+        densityCommon = densityCommonTarget = 1.0f;
+        densityCommonStep = 0.0f;
         smoothAwake = false;
         liftKnown = false;
     }
@@ -856,6 +1147,57 @@ private:
         bodyReleaseCoef = 1.0 - std::exp (-ticksEvery / (bodyReleaseTime * sampleRate));
         withholdAttackCoef = 1.0 - std::exp (-ticksEvery / (withholdAttack * sampleRate));
         withholdReleaseCoef = 1.0 - std::exp (-ticksEvery / (withholdRelease * sampleRate));
+    }
+
+    /** Everything about the cream stage that depends only on the sample rate. */
+    void prepareCream() noexcept
+    {
+        const auto perTick = static_cast<double> (ticksEvery);
+
+        for (int b = 0; b < numBands; ++b)
+        {
+            const auto centre = b == numBands - 1 ? topListenerHz : firstBandHz * std::exp2 ((b - 1) / 3.0);
+            const auto time = juce::jlimit (quickMinTime, quickMaxTime, quickBandTime * bandQ / centre);
+            quickCoef[b] = 1.0 - std::exp (-perTick / (0.5 * time * sampleRate));    // two poles, half the time each
+        }
+
+        amountAttackCoef = 1.0 - std::exp (-perTick / (amountAttack * sampleRate));
+        amountReleaseCoef = 1.0 - std::exp (-perTick / (amountRelease * sampleRate));
+        weightCoef = 1.0 - std::exp (-perTick / (weightTime * sampleRate));
+        spillCoef = 1.0 - std::exp (-perTick / (spillTime * sampleRate));
+        ownCoef = 1.0 - std::exp (-perTick / (ownTime * sampleRate));
+        ownFastCoef = 1.0 - std::exp (-perTick / (ownFastTime * sampleRate));
+        amountHoldTicks = static_cast<int> (std::lround (amountHold * sampleRate / perTick));
+        ownSnapTicks = static_cast<int> (std::lround (ownSnapTime * sampleRate / perTick));
+        ownAcquireTicks = static_cast<int> (std::lround (ownAcquireTime * sampleRate / perTick));
+        tickSeconds = perTick / sampleRate;
+
+        // The sheen: twice the sample rate below 80 kHz, the half-band filters for that, the
+        // 90-degree pair for the rate it runs at, and its envelope's fall.
+        sheenOversampled = sampleRate < sheenOversampleBelow;
+        const auto rate = sampleRate * (sheenOversampled ? 2.0 : 1.0);
+
+        double halfband[halfbandCount] = {}, even[maxAllpass] = {}, odd[maxAllpass] = {};
+        halfbandCoefs (halfbandCount, halfbandTransition, halfband);
+        int numEven = 0, numOdd = 0;
+
+        for (int i = 0; i < halfbandCount; ++i)
+            (i % 2 == 0 ? even[numEven++] : odd[numOdd++]) = halfband[i];
+
+        halfbandChains.set (even, numEven, odd, numOdd);
+
+        const auto lowTan = std::tan (pi * std::min (splitterLowHz, 0.05 * rate) / rate);
+        const auto highTan = std::tan (pi * std::min (splitterHighHz, sheenTopRatio * rate) / rate);
+        const auto centre = std::sqrt (lowTan * highTan);
+        double first[maxAllpass] = {}, second[maxAllpass] = {};
+        phaseSplitterPoles (splitterCount, highTan / lowTan, first, second);
+
+        for (auto* poles : { first, second })
+            for (int i = 0; i < maxAllpass; ++i)
+                poles[i] = (centre * poles[i] - 1.0) / (centre * poles[i] + 1.0);
+
+        splitterChains.set (first, splitterCount + 1, second, splitterCount);
+        sheenKeep = static_cast<float> (std::exp (-2.0 / (sheenEnvelopeTime * rate)));
     }
 
     /** The filter's coefficients as the audio loop uses them. Both outputs are
@@ -956,6 +1298,12 @@ private:
         out[gainIndex] = static_cast<float> (outputGain.b);
         out[dryIndex] = static_cast<float> (dryLevel.b);
         out[depthIndex] = static_cast<float> (smoothDepth.b);
+
+        // The sheen's source band follows the low edge.
+        const auto top = sheenTopRatio * sampleRate;
+        out[sheenHighPassIndex] = static_cast<float> (std::tan (pi * std::min (sheenHighPassRatio * low, top) / sampleRate));
+        out[sheenLowPassIndex] = static_cast<float> (std::tan (pi * std::min ({ low, sheenLowPassHz, top }) / sampleRate));
+        out[cremeIndex] = static_cast<float> (amount.b);
     }
 
     /** Runs once every ticksEvery samples. */
@@ -968,10 +1316,16 @@ private:
                        && std::isfinite (bodyLevel) && std::isfinite (body);
 
         for (int b = 0; b < numBands; ++b)
-            healthy = healthy && std::isfinite (bandLevel[b]) && std::isfinite (withheld[b]) && std::isfinite (bandWeight[b]);
+            healthy = healthy && std::isfinite (bandLevel[b]) && std::isfinite (withheld[b]) && std::isfinite (bandWeight[b])
+                      && std::isfinite (quick1[b]) && std::isfinite (quick[b]) && std::isfinite (recentPower[b])
+                      && std::isfinite (spill[b]) && std::isfinite (programme[b]) && std::isfinite (own[b])
+                      && std::isfinite (bandAmount[b]);
+
+        healthy = healthy && std::isfinite (bodyGone) && std::isfinite (densityCommon);
 
         for (auto* states : { &state1, &state2, &weightIn, &weightOut, &auditionState,
-                              &bandState1, &bandState2, &bandEnergy, &bodyState1, &bodyState2, &bodyEnergy })
+                              &bandState1, &bandState2, &bandEnergy, &bodyState1, &bodyState2, &bodyEnergy,
+                              &sheenState, &sheenLift1, &sheenLift2 })
         {
             for (auto& s : *states)
             {
@@ -994,7 +1348,10 @@ private:
             levelCurrent = levelTarget;
 
         if (smoothAwake)
+        {
             std::memcpy (bandWeight, bandWeightTarget, sizeof (bandWeight));
+            densityCommon = densityCommonTarget;
+        }
 
         if (ramping)
         {
@@ -1055,7 +1412,23 @@ private:
         // The meter: the period that has just ended, and the range filters for the coming one.
         meterControl();
 
-        // Smooth is awake while its depth is not exactly zero, or is on its way up from zero.
+        // With the cream stage the bank is always awake: the density needs it, and Smooth's
+        // share is scaled by its depth.
+        if (cream)
+        {
+            smoothAwake = true;
+
+            if (! liftKnown)
+            {
+                computeLift();
+                liftKnown = true;
+            }
+
+            creamControl (channels);
+            return;
+        }
+
+        // Smooth alone is awake while its depth is not exactly zero, or is on its way up from zero.
         // Asleep, it holds no state: the next time it wakes it starts as a new engine would.
         if (same (current[depthIndex], 0.0f) && ! (ramping && ! same (target[depthIndex], 0.0f)))
         {
@@ -1081,6 +1454,16 @@ private:
     /** Band powers of the last control period in, the weights for the coming one out. */
     void smoothControl (int channels) noexcept
     {
+        double bandPower[numBands];
+        smoothLevels (channels, bandPower);
+        smoothWeights();
+    }
+
+    /** Smooth's detectors: the band powers of the last control period (the mean square of each
+        band over the period and the channels: power), the band levels, the body and how much
+        Smooth wants withheld on each band. */
+    void smoothLevels (int channels, double* bandPower) noexcept
+    {
         // 1) Band levels of the input: the mean square of each band over the period and
         //    over the channels, divided by what the lift does to a pink spectrum there.
         const auto perChannel = static_cast<size_t> (numChannels);
@@ -1102,6 +1485,8 @@ private:
                 energy += static_cast<double> (bandEnergy[ch * numBands + b]);
                 bandEnergy[ch * numBands + b] = 0.0f;
             }
+
+            bandPower[b] = scale * energy;
 
             if (bandOn[b])
             {
@@ -1153,7 +1538,11 @@ private:
             if (withheld[b] < 1.0e-7 && same (wanted, 0.0))
                 withheld[b] = 0.0;
         }
+    }
 
+    /** Smooth alone: the weights for the coming period from what it wants withheld. */
+    void smoothWeights() noexcept
+    {
         // 3) Neighbouring bands overlap. Dividing each band's share by what all of them
         //    together would do on its centre keeps the total at the wanted depth: exact for
         //    one band alone, for equal neighbours and for all bands alike.
@@ -1176,6 +1565,209 @@ private:
         }
     }
 
+    /** The cream stage's control: Smooth's detectors, then the density. Band powers of the last
+        control period in; the common gain and the weights for the coming one out. */
+    void creamControl (int channels) noexcept
+    {
+        double bandPower[numBands];
+        smoothLevels (channels, bandPower);
+
+        const auto db = [] (double level) { return dbPerNeper * std::log (level + levelFloor); };
+
+        // A band's own level is unknown after silence and while the lift adds nothing in it (Creme
+        // at 0, or a band the lift does not reach): for a moment after that it follows the band up
+        // at once, so that the start of the music, or the knob coming up, is not a run of peaks.
+        auto liftMost = 0.0;
+
+        for (int b = 0; b < numBands; ++b)
+            if (bandOn[b])
+                liftMost = std::max (liftMost, bandLift[b]);
+
+        const auto silent = body < levelFloor;
+        const auto blind = blindFraction * liftMost;
+
+        for (int b = 0; b < numBands; ++b)
+        {
+            if (silent || bandLift[b] <= blind)
+            {
+                armed[b] = true;
+                acquireTicks[b] = 0;
+            }
+            else if (armed[b])
+            {
+                armed[b] = false;
+                acquireTicks[b] = ownAcquireTicks;
+            }
+            else if (acquireTicks[b] > 0)
+            {
+                --acquireTicks[b];
+            }
+        }
+
+        // The detectors, all referred to the input: quick (two poles), the power added lately
+        // (the common gain's weights, in added units), what spills (50 ms) and the band's
+        // programme level (up at once, down like the body).
+        for (int b = 0; b < numBands; ++b)
+        {
+            if (! bandOn[b])
+                continue;
+
+            const auto in = bandLift[b] > 1.0e-30 ? bandPower[b] / bandLift[b] : 0.0;
+            quick1[b] += quickCoef[b] * (in - quick1[b]);
+            quick[b] += quickCoef[b] * (quick1[b] - quick[b]);
+            recentPower[b] += weightCoef * (bandPower[b] - recentPower[b]);
+            spill[b] += spillCoef * (in - spill[b]);
+
+            if (bandLevel[b] > programme[b])
+                programme[b] = bandLevel[b];
+            else
+                programme[b] += bodyReleaseCoef * (bandLevel[b] - programme[b]);
+
+            // decayed below -300 dB: cleared, like the rest of the state, rather than left to turn into denormals
+            for (auto* state : { &quick1[b], &quick[b], &recentPower[b], &spill[b], &programme[b] })
+                if (*state < 1.0e-30)
+                    *state = 0.0;
+        }
+
+        const auto programmeDb = db (body);     // the programme: up at once, down slowly
+        const auto nowDb = db (bodyLevel);      // the body that sounds now
+
+        // Each band's level in dB: the largest of its quick level (a rising edge counts at once),
+        // its 20 ms level (which moves like the body's) and what its neighbours spill into it.
+        // Its own usual level: an average of the quick level in dB, which catches up once the
+        // band has stayed well over it for longer than a peak lasts (a new level).
+        double levelDb[numBands], quickDb[numBands], spillDb[numBands];
+
+        for (int b = 0; b < numBands; ++b)
+        {
+            levelDb[b] = quickDb[b] = 0.0;
+            spillDb[b] = -1.0e9;
+
+            if (! bandOn[b])
+                continue;
+
+            levelDb[b] = db (std::max (quick[b], bandLevel[b]));
+            quickDb[b] = db (quick[b]);
+            risenTicks[b] = quickDb[b] > own[b] + ownLowDb ? std::min (risenTicks[b] + 1, ownSnapTicks) : 0;
+            own[b] += (risenTicks[b] >= ownSnapTicks ? ownFastCoef : ownCoef) * (quickDb[b] - own[b]);
+
+            if (acquireTicks[b] > 0 && quickDb[b] > own[b])
+                own[b] = quickDb[b];
+
+            spillDb[b] = db (spill[b]);
+        }
+
+        for (int b = 1; b < numBands; ++b)              // spilling upwards ...
+            spillDb[b] = std::max (spillDb[b], spillDb[b - 1] - spreadDb);
+
+        for (int b = numBands - 2; b >= 0; --b)         // ... and downwards
+            spillDb[b] = std::max (spillDb[b], spillDb[b + 1] - spreadDb);
+
+        const auto bodyFell = programmeDb - nowDb;
+        bodyGone = bodyFell > gapDb ? std::min (bodyGone + tickSeconds, gapHighTime) : 0.0;
+        const auto recent = 1.0 - knee (bodyGone, gapLowTime, gapHighTime);
+
+        // The law, band by band, and the gain each band's added signal should get.
+        const auto span = (std::log (10.0) / 20.0) * maxLiftDb * amount.b;
+        const auto perSpan = span >= 1.0e-6 ? 1.0 / std::expm1 (span) : 0.0;
+        double gain[numBands] = {};
+        auto total = 0.0, sum = 0.0;
+
+        for (int b = 1; b < numBands - 1; ++b)
+        {
+            if (! bandOn[b])
+                continue;
+
+            const auto level = std::max (levelDb[b], spillDb[b]);
+            const auto over = level - programmeDb;
+            const auto underNow = nowDb - level;
+            const auto underFloor = programmeDb - quickDb[b];
+            const auto loud = knee (quickDb[b] - own[b], ownLowDb, ownHighDb) * (1.0 - knee (underFloor, peakGateLowDb, peakGateHighDb));
+            const auto down = std::max (densityDownDb / maxLiftDb * knee (over, brightLowDb, brightHighDb),
+                                        densityPeakDb / maxLiftDb * loud);
+            const auto dark = knee (underNow, 0.0, darkHighDb) * (1.0 - loud);
+            const auto programmeBandDb = db (programme[b]);
+            const auto fell = bodyFell - (programmeBandDb - db (bandLevel[b]));
+            const auto exposed = knee (-underNow, exposedLowDb, exposedHighDb) * knee (-over, quietLowDb, quietHighDb)
+                                 * knee (fell, fellLowDb, fellHighDb) * (1.0 - loud) * recent;
+            const auto up = std::max (dark, exposed) * (1.0 - knee (underFloor, floorLowDb, floorHighDb));
+            const auto confidence = 1.0 - knee (programmeBandDb - programmeDb, bodyLowDb, bodyHighDb);
+            const auto wanted = 1.0 + confidence * (densityUpDb / maxLiftDb * up - down);
+
+            // Down at once; up only after the wanted amount has stayed above m for the hold time,
+            // so an envelope that beats faster than that leaves m where its troughs put it.
+            if (wanted < bandAmount[b])
+            {
+                bandAmount[b] += amountAttackCoef * (wanted - bandAmount[b]);
+                holdTicks[b] = amountHoldTicks;
+            }
+            else if (holdTicks[b] > 0)
+            {
+                --holdTicks[b];
+            }
+            else
+            {
+                bandAmount[b] += amountReleaseCoef * (wanted - bandAmount[b]);
+            }
+
+            gain[b] = span >= 1.0e-6 ? std::expm1 (span * bandAmount[b]) * perSpan : bandAmount[b];
+
+            const auto weight = recentPower[b] + bandLift[b] * levelFloor;
+            total += weight;
+            sum += weight * gain[b];
+        }
+
+        // What the bands have in common is one plain gain on everything added. A band that wants
+        // more than that gets it only as far as its added signal is in phase with the dry one; a
+        // band that wants less may lose no more than Smooth's limit. Smooth withholds its share of
+        // whatever the density leaves.
+        const auto common = total > 1.0e-30 ? sum / total : 1.0;
+        const auto depth = smoothDepth.b;
+        double share[numBands] = {};
+
+        for (int b = 1; b < numBands - 1; ++b)
+        {
+            if (! bandOn[b])
+                continue;
+
+            auto v = gain[b] / common * (1.0 - depth * withheld[b]) - 1.0;
+
+            if (v > 0.0)
+            {
+                const auto phase = bandMost[b] / mostWithheld;
+                v = std::min (v, moreMost) * phase * phase;
+            }
+            else
+            {
+                v = std::max (v, -bandMost[b]);
+            }
+
+            share[b] = v;
+        }
+
+        // Neighbouring bands overlap: each band's share over what all would do on its centre.
+        for (int b = 0; b < numBands; ++b)
+        {
+            auto weight = 0.0;
+
+            if (! same (share[b], 0.0))
+            {
+                auto all = 0.0;
+
+                for (int other = 1; other < numBands - 1; ++other)
+                    all += overlap[b][other] * std::abs (share[other]);
+
+                weight = share[b] * std::abs (share[b]) / all;
+            }
+
+            bandWeightTarget[b] = static_cast<float> (weight);
+            bandWeightStep[b] = (bandWeightTarget[b] - bandWeight[b]) / static_cast<float> (ticksEvery);
+        }
+
+        densityCommonTarget = static_cast<float> (common);
+        densityCommonStep = (densityCommonTarget - densityCommon) / static_cast<float> (ticksEvery);
+    }
+
     /** Processes up to ticksEvery samples, all within one control period. */
     void segment (float* const* io, int channels, int start, int length) noexcept
     {
@@ -1196,8 +1788,29 @@ private:
 
                 for (size_t q = 0; q < numSections; ++q)
                     a1[q * perTick + j] = 1.0f / (1.0f + current[4 * q] * (current[4 * q] + current[4 * q + 1]));
+
+                // the sheen's source band: two high-pass sections and a low-pass
+                const auto highPass = current[sheenHighPassIndex];
+                const auto lowPass = current[sheenLowPassIndex];
+                a1[(numSections + 0) * perTick + j] = 1.0f / (1.0f + highPass * (highPass + butterworthK[0]));
+                a1[(numSections + 1) * perTick + j] = 1.0f / (1.0f + highPass * (highPass + butterworthK[1]));
+                a1[(numSections + 2) * perTick + j] = 1.0f / (1.0f + lowPass * (lowPass + butterworthK2));
             }
         }
+
+        // The leveller's gain for this segment (its ramp was set at the control tick), and the
+        // sheen's scale: the amount over that gain, so that the leveller does not move the sheen.
+        const auto* cremeRamp = ramp + static_cast<size_t> (cremeIndex) * perTick;
+
+        for (size_t j = 0; j < count; ++j)
+        {
+            levelCurrent += levelStep;
+            levelGain[j] = levelCurrent;
+            sheenScale[j] = static_cast<float> (sheenGain) * (ramping ? cremeRamp[j] : current[cremeIndex]) / levelCurrent;
+        }
+
+        if (cream)
+            sheenSegment (io, channels, start, length);
 
         std::fill (power.begin(), power.begin() + length, 0.0f);
 
@@ -1206,104 +1819,33 @@ private:
             const auto ch = static_cast<size_t> (channel);
             const auto* x = io[channel] + start;
             auto* added = air.data() + ch * perTick;
+            const auto* sheen = sheenAir.data() + ch * perTick;
 
-            float s1[numSections], s2[numSections];
-
-            for (size_t q = 0; q < numSections; ++q)
+            if (ramping)
             {
-                s1[q] = state1[q * static_cast<size_t> (numChannels) + ch];
-                s2[q] = state2[q * static_cast<size_t> (numChannels) + ch];
-            }
-
-            auto previousIn = weightIn[ch];
-            auto previousOut = weightOut[ch];
-
-            if (! ramping)
-            {
-                float g[numSections], k[numSections], alpha[numSections], beta[numSections], c1[numSections], c2[numSections];
-
-                for (size_t q = 0; q < numSections; ++q)
-                {
-                    g[q] = current[4 * q];
-                    k[q] = current[4 * q + 1];
-                    alpha[q] = current[4 * q + 2];
-                    beta[q] = current[4 * q + 3];
-                    c1[q] = 1.0f / (1.0f + g[q] * (g[q] + k[q]));
-                    c2[q] = g[q] * c1[q];
-                }
-
-                for (size_t j = 0; j < count; ++j)
-                {
-                    auto signal = x[j];
-                    auto sum = 0.0f;
-
-                    for (size_t q = 0; q < numSections; ++q)
-                    {
-                        const auto v3 = signal - s2[q];
-                        const auto v1 = c1[q] * s1[q] + c2[q] * v3;
-                        const auto v2 = s2[q] + g[q] * v1;
-                        s1[q] = 2.0f * v1 - s1[q];
-                        s2[q] = 2.0f * v2 - s2[q];
-                        const auto delta = alpha[q] * (signal - k[q] * v1 - v2) + beta[q] * v1;
-                        sum += delta;
-                        signal += delta;
-                    }
-
-                    added[j] = sum;
-                    const auto weighted = weightB0 * sum + weightB1 * previousIn + weightPole * previousOut;
-                    previousIn = sum;
-                    previousOut = weighted;
-                    power[j] += weighted * weighted;
-                }
+                if (cream)
+                    liftChannel<true, true> (ch, x, sheen, added, count);
+                else
+                    liftChannel<true, false> (ch, x, sheen, added, count);
             }
             else
             {
-                for (size_t j = 0; j < count; ++j)
-                {
-                    auto signal = x[j];
-                    auto sum = 0.0f;
-
-                    for (size_t q = 0; q < numSections; ++q)
-                    {
-                        const auto g = ramp[(4 * q) * perTick + j];
-                        const auto k = ramp[(4 * q + 1) * perTick + j];
-                        const auto alpha = ramp[(4 * q + 2) * perTick + j];
-                        const auto beta = ramp[(4 * q + 3) * perTick + j];
-                        const auto c1 = a1[q * perTick + j];
-                        const auto c2 = g * c1;
-                        const auto v3 = signal - s2[q];
-                        const auto v1 = c1 * s1[q] + c2 * v3;
-                        const auto v2 = s2[q] + g * v1;
-                        s1[q] = 2.0f * v1 - s1[q];
-                        s2[q] = 2.0f * v2 - s2[q];
-                        const auto delta = alpha * (signal - k * v1 - v2) + beta * v1;
-                        sum += delta;
-                        signal += delta;
-                    }
-
-                    added[j] = sum;
-                    const auto weighted = weightB0 * sum + weightB1 * previousIn + weightPole * previousOut;
-                    previousIn = sum;
-                    previousOut = weighted;
-                    power[j] += weighted * weighted;
-                }
+                if (cream)
+                    liftChannel<false, true> (ch, x, sheen, added, count);
+                else
+                    liftChannel<false, false> (ch, x, sheen, added, count);
             }
-
-            for (size_t q = 0; q < numSections; ++q)
-            {
-                state1[q * static_cast<size_t> (numChannels) + ch] = s1[q];
-                state2[q * static_cast<size_t> (numChannels) + ch] = s2[q];
-            }
-
-            weightIn[ch] = previousIn;
-            weightOut[ch] = previousOut;
         }
 
         if (smoothAwake)
-            smoothSegment (io, channels, start, length);
+        {
+            if (cream)
+                smoothSegment<true> (io, channels, start, length);
+            else
+                smoothSegment<false> (io, channels, start, length);
+        }
 
-        // Detector (mean square over the channels, so the leveller is channel-linked) and
-        // the leveller's gain ramp.
+        // Detector: the mean square over the channels, so the leveller is channel-linked.
         const auto perChannel = 1.0 / channels;
 
         for (size_t j = 0; j < count; ++j)
@@ -1312,8 +1854,6 @@ private:
             detector1 += detectorCoef * (p - detector1);
             detector2 += detectorCoef * (detector1 - detector2);
             detector3 += detectorCoef * (detector2 - detector3);
-            levelCurrent += levelStep;
-            levelGain[j] = levelCurrent;
         }
 
         // The meter listens to what is about to be written, while the input is still in place.
@@ -1411,15 +1951,240 @@ private:
         bypassPosition = position;
     }
 
-    /** Smooth for one segment: the bank on what has just been added, the band energies for
-        the detector, and the withheld part taken out of the added signal in place. */
+    /** The lift of one channel for one segment: what it adds goes into `added`, and the leveller's
+        detector (which hears that alone) into `power`. With the sheen, what the sheen generator has
+        put into `sheen` then goes through a copy of the lift (same coefficients, its own state), and
+        what that copy adds is added too. */
+    template <bool coefsMove, bool withSheen>
+    void liftChannel (size_t ch, const float* x, const float* sheen, float* added, size_t count) noexcept
+    {
+        const auto perTick = static_cast<size_t> (ticksEvery);
+        const auto stride = static_cast<size_t> (numChannels);
+        const auto* ramp = coefRamp.data();
+        const auto* a1 = a1Ramp.data();
+        float s1[numSections], s2[numSections], t1[numSections], t2[numSections];
+        float g[numSections], k[numSections], alpha[numSections], beta[numSections], c1[numSections], c2[numSections];
+
+        for (size_t q = 0; q < numSections; ++q)
+        {
+            s1[q] = state1[q * stride + ch];
+            s2[q] = state2[q * stride + ch];
+            t1[q] = sheenLift1[q * stride + ch];
+            t2[q] = sheenLift2[q * stride + ch];
+            g[q] = current[4 * q];
+            k[q] = current[4 * q + 1];
+            alpha[q] = current[4 * q + 2];
+            beta[q] = current[4 * q + 3];
+            c1[q] = 1.0f / (1.0f + g[q] * (g[q] + k[q]));
+            c2[q] = g[q] * c1[q];
+        }
+
+        auto previousIn = weightIn[ch];
+        auto previousOut = weightOut[ch];
+
+        for (size_t j = 0; j < count; ++j)
+        {
+            if constexpr (coefsMove)
+            {
+                for (size_t q = 0; q < numSections; ++q)
+                {
+                    g[q] = ramp[(4 * q) * perTick + j];
+                    k[q] = ramp[(4 * q + 1) * perTick + j];
+                    alpha[q] = ramp[(4 * q + 2) * perTick + j];
+                    beta[q] = ramp[(4 * q + 3) * perTick + j];
+                    c1[q] = a1[q * perTick + j];
+                    c2[q] = g[q] * c1[q];
+                }
+            }
+
+            auto signal = x[j];
+            auto sum = 0.0f;
+
+            for (size_t q = 0; q < numSections; ++q)
+            {
+                const auto v3 = signal - s2[q];
+                const auto v1 = c1[q] * s1[q] + c2[q] * v3;
+                const auto v2 = s2[q] + g[q] * v1;
+                s1[q] = 2.0f * v1 - s1[q];
+                s2[q] = 2.0f * v2 - s2[q];
+                const auto delta = alpha[q] * (signal - k[q] * v1 - v2) + beta[q] * v1;
+                sum += delta;
+                signal += delta;
+            }
+
+            const auto weighted = weightB0 * sum + weightB1 * previousIn + weightPole * previousOut;
+            previousIn = sum;
+            previousOut = weighted;
+            power[j] += weighted * weighted;
+
+            if constexpr (withSheen)
+            {
+                auto extra = sheen[j];
+
+                for (size_t q = 0; q < numSections; ++q)
+                {
+                    const auto v3 = extra - t2[q];
+                    const auto v1 = c1[q] * t1[q] + c2[q] * v3;
+                    const auto v2 = t2[q] + g[q] * v1;
+                    t1[q] = 2.0f * v1 - t1[q];
+                    t2[q] = 2.0f * v2 - t2[q];
+                    const auto delta = alpha[q] * (extra - k[q] * v1 - v2) + beta[q] * v1;
+                    sum += delta;
+                    extra += delta;
+                }
+            }
+
+            added[j] = sum;
+        }
+
+        for (size_t q = 0; q < numSections; ++q)
+        {
+            state1[q * stride + ch] = s1[q];
+            state2[q * stride + ch] = s2[q];
+            sheenLift1[q * stride + ch] = t1[q];
+            sheenLift2[q * stride + ch] = t2[q];
+        }
+
+        weightIn[ch] = previousIn;
+        weightOut[ch] = previousOut;
+    }
+
+    /** The sheen generator for one segment, a pair of channels at a time: the source band, (below
+        80 kHz) twice the rate, the 90-degree pair, the square over the envelope, back to the sample
+        rate, times sheenScale. Writes sheenAir; reads the input, still in place. */
+    void sheenSegment (float* const* io, int channels, int start, int length) noexcept
+    {
+        const auto perTick = static_cast<size_t> (ticksEvery);
+        const auto count = static_cast<size_t> (length);
+        const auto* highPassRamp = coefRamp.data() + static_cast<size_t> (sheenHighPassIndex) * perTick;
+        const auto* lowPassRamp = coefRamp.data() + static_cast<size_t> (sheenLowPassIndex) * perTick;
+        const auto* c1Ramp = a1Ramp.data() + static_cast<size_t> (numSections) * perTick;
+        const auto keep = sheenKeep;
+        const auto floor2 = static_cast<float> (sheenFloor * sheenFloor);
+
+        // The corners as they stand, for a segment in which they do not move.
+        const auto highPassNow = current[sheenHighPassIndex];
+        const auto lowPassNow = current[sheenLowPassIndex];
+        const float c1Now[numSheenSections] = { 1.0f / (1.0f + highPassNow * (highPassNow + butterworthK[0])),
+                                                1.0f / (1.0f + highPassNow * (highPassNow + butterworthK[1])),
+                                                1.0f / (1.0f + lowPassNow * (lowPassNow + butterworthK2)) };
+
+        for (int first = 0; first < channels; first += 2)
+        {
+            const auto pair = static_cast<size_t> (first / 2);
+            const auto stereo = first + 1 < channels;
+            const auto* xLeft = io[first] + start;
+            const auto* xRight = stereo ? io[first + 1] + start : xLeft;
+            auto* outLeft = sheenAir.data() + static_cast<size_t> (first) * perTick;
+            auto* outRight = stereo ? outLeft + perTick : nullptr;
+
+            float state[sheenPairStates];
+            auto* stored = sheenState.data() + pair * sheenPairStates;
+            std::memcpy (state, stored, sizeof (state));
+            auto* source = state;
+            auto* up = state + sheenUpAt;
+            auto* down = state + sheenDownAt;
+            auto* split = state + sheenSplitAt;
+            auto* envelope = state + sheenEnvelopeAt;
+
+            // The square of the analytic signal over its envelope, for both channels.
+            const auto shape = [&] (const float* in, float* out)
+            {
+                float v[allpassLanes] = { in[0], in[0], in[1], in[1] };
+                splitterChains.run (split, v);
+
+                for (int side = 0; side < 2; ++side)
+                {
+                    const auto a = v[2 * side], b = v[2 * side + 1];
+                    const auto e = std::max (a * a + b * b, keep * envelope[side]);
+                    envelope[side] = e;
+                    out[side] = (a * a - b * b) / std::sqrt (e + floor2);
+                }
+            };
+
+            for (size_t j = 0; j < count; ++j)
+            {
+                const auto highPass = ramping ? highPassRamp[j] : highPassNow;
+                const auto lowPass = ramping ? lowPassRamp[j] : lowPassNow;
+                float c1[numSheenSections];
+
+                for (size_t q = 0; q < numSheenSections; ++q)
+                    c1[q] = ramping ? c1Ramp[q * perTick + j] : c1Now[q];
+
+                // The source band: the octave below the range.
+                const float in[2] = { xLeft[j], stereo ? xRight[j] : 0.0f };
+                float u[2];
+
+                for (int side = 0; side < 2; ++side)
+                {
+                    auto* st = source + 2 * numSheenSections * side;
+                    auto v = in[side];
+
+                    for (int q = 0; q < 2; ++q)
+                    {
+                        const auto v3 = v - st[2 * q + 1];
+                        const auto v1 = c1[q] * st[2 * q] + highPass * c1[q] * v3;
+                        const auto v2 = st[2 * q + 1] + highPass * v1;
+                        st[2 * q] = 2.0f * v1 - st[2 * q];
+                        st[2 * q + 1] = 2.0f * v2 - st[2 * q + 1];
+                        v = v - butterworthK[q] * v1 - v2;
+                    }
+
+                    const auto v3 = v - st[5];
+                    const auto v1 = c1[2] * st[4] + lowPass * c1[2] * v3;
+                    const auto v2 = st[5] + lowPass * v1;
+                    st[4] = 2.0f * v1 - st[4];
+                    st[5] = 2.0f * v2 - st[5];
+                    u[side] = v2;
+                }
+
+                float y[2];
+
+                if (sheenOversampled)
+                {
+                    // Up: the first half-band path gives the earlier of the two samples at the
+                    // doubled rate, the second the later; down: the later sample through the
+                    // first path and the earlier through the second.
+                    float v[allpassLanes] = { u[0], u[0], u[1], u[1] };
+                    halfbandChains.run (up, v);
+                    const float early[2] = { v[0], v[2] }, late[2] = { v[1], v[3] };
+                    float shapedEarly[2], shapedLate[2];
+                    shape (early, shapedEarly);
+                    shape (late, shapedLate);
+                    float w[allpassLanes] = { shapedLate[0], shapedEarly[0], shapedLate[1], shapedEarly[1] };
+                    halfbandChains.run (down, w);
+                    y[0] = 0.5f * (w[0] + w[1]);
+                    y[1] = 0.5f * (w[2] + w[3]);
+                }
+                else
+                {
+                    shape (u, y);
+                }
+
+                outLeft[j] = sheenScale[j] * y[0];
+
+                if (stereo)
+                    outRight[j] = sheenScale[j] * y[1];
+            }
+
+            std::memcpy (stored, state, sizeof (state));
+        }
+    }
+
+    /** The bank for one segment: on what has just been added, the band energies for the
+        detector, and the weighted bands added back in place. Smooth alone (creamOn false)
+        withholds them, scaled by its depth; with the cream stage the weights carry the density
+        and Smooth's depth, and everything added gets the common gain. */
+    template <bool creamOn>
     void smoothSegment (float* const* io, int channels, int start, int length) noexcept
     {
         const auto perTick = static_cast<size_t> (ticksEvery);
         const auto count = static_cast<size_t> (length);
         const auto* depthRamp = coefRamp.data() + static_cast<size_t> (depthIndex) * perTick;
         const auto depthNow = current[depthIndex];
+        const auto commonStep = densityCommonStep;
         float weight[numBands];
+        auto common = densityCommon;
 
         for (int channel = 0; channel < channels; ++channel)
         {
@@ -1438,6 +2203,7 @@ private:
             auto body1 = bodyState1[ch];
             auto body2 = bodyState2[ch];
             auto bodySum = bodyEnergy[ch];
+            common = densityCommon;                                  // the same ramp for every channel
 
             for (size_t j = 0; j < count; ++j)
             {
@@ -1469,7 +2235,15 @@ private:
                 const auto heard = bodyHeard1 * v1 + bodyHeard3 * v3;
                 bodySum += heard * heard;
 
-                added[j] = in - (ramping ? depthRamp[j] : depthNow) * held;
+                if constexpr (creamOn)
+                {
+                    common += commonStep;
+                    added[j] = common * (in + held);
+                }
+                else
+                {
+                    added[j] = in - (ramping ? depthRamp[j] : depthNow) * held;
+                }
             }
 
             std::memcpy (bandState1.data() + ch * numBands, s1, sizeof (s1));
@@ -1481,6 +2255,7 @@ private:
         }
 
         std::memcpy (bandWeight, weight, sizeof (weight));
+        densityCommon = common;
     }
 
     //==============================================================================
@@ -1905,6 +2680,35 @@ private:
     double bodyLevel = 0.0, body = 0.0;
     bool smoothAwake = false;
 
+    // The cream stage: on or off (for comparisons only), taking effect at prepare() or reset()
+    bool creamWanted = true, cream = true;
+
+    // The density: what depends on the sample rate only ...
+    double quickCoef[numBands] = {};
+    double amountAttackCoef = 0.0, amountReleaseCoef = 0.0, weightCoef = 0.0, spillCoef = 0.0;
+    double ownCoef = 0.0, ownFastCoef = 0.0, tickSeconds = 0.0;
+    int amountHoldTicks = 0, ownSnapTicks = 0, ownAcquireTicks = 0;
+
+    // ... and its state: per band the quick level (two poles), the power added lately (in added
+    // units), what it spills, its programme level, its own usual level (dB), its amount m, and the
+    // counters of the hold, of the time over its own level and of the acquisition; then how long
+    // the body has been gone, and the common gain, interpolated per sample like the weights
+    double quick1[numBands] = {}, quick[numBands] = {}, recentPower[numBands] = {}, spill[numBands] = {};
+    double programme[numBands] = {}, own[numBands] = {}, bandAmount[numBands] = {};
+    int holdTicks[numBands] = {}, risenTicks[numBands] = {}, acquireTicks[numBands] = {};
+    bool armed[numBands] = {};
+    double bodyGone = 0.0;
+    float densityCommon = 1.0f, densityCommonTarget = 1.0f, densityCommonStep = 0.0f;
+
+    // The sheen: what depends on the sample rate only (the half-band and 90-degree chains) ...
+    AllpassChains halfbandChains, splitterChains;
+    bool sheenOversampled = true;
+    float sheenKeep = 0.0f;
+
+    // ... and its state: a block of sheenPairStates for every pair of channels, the copy of the lift
+    // (as state1 and state2), and per segment what it adds to the input of that copy and its scale
+    std::vector<float> sheenState, sheenLift1, sheenLift2, sheenAir, sheenScale;
+
     // The meter: what other threads see ...
     std::atomic<bool> meterWanted { false };
     std::atomic<std::uint32_t> meterReading { meterNothing };
@@ -1965,6 +2769,11 @@ void Engine::process (juce::AudioBuffer<float>& buffer) noexcept
 int Engine::getLatencySamples() const noexcept
 {
     return 0;
+}
+
+void Engine::setCreamStage (bool enabled) noexcept
+{
+    impl->setCreamStage (enabled);
 }
 
 void Engine::setMeteringEnabled (bool enabled) noexcept
