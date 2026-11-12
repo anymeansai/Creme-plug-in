@@ -70,7 +70,7 @@ endif()
 # ---------------------------------------------------------------------------
 juce_add_plugin(Creme
     VERSION                     ${PROJECT_VERSION}
-    COMPANY_NAME                "Anymeans"
+    COMPANY_NAME                "AnyMeans"
     BUNDLE_ID                   "com.anymeans.creme"
     PLUGIN_MANUFACTURER_CODE    Anym
     PLUGIN_CODE                 Crme

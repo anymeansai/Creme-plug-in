@@ -17,10 +17,13 @@ enum class TextRole
     tick,           // frequency scale under the range slider
     readout,        // "5.0 kHz - 16 kHz"
     menuItem,
-    menuHeader
+    menuHeader,
+    helpTitle,      // the how-to: "HOW TO USE",
+    help,           // its text
+    helpStrong      // and the lead-in of each step
 };
 
-inline constexpr size_t numTextRoles = 9;
+inline constexpr size_t numTextRoles = 12;
 
 /** A ready-to-draw font with the measurements needed to place it precisely. */
 struct Type
@@ -71,6 +74,19 @@ public:
     const Theme& getTheme() const noexcept          { return theme; }
     const Type& getType (TextRole role) const noexcept;
 
+    /** How far the look has gone over to its second accent, the one it wears while Smooth
+        is on: 0 is the accent itself, 1 the second one, and in between is the glide from
+        one to the other. The theme and everything else about the look stay as they are.
+    */
+    void setSmoothAmount (float amount) noexcept;
+    float getSmoothAmount() const noexcept          { return smoothAmount; }
+
+    /** The accent as it is at this moment. Draw with this, not with the theme's own. */
+    juce::Colour getAccent() const noexcept;
+
+    /** The settings menu's highlight, which is a tint of the accent. */
+    juce::Colour getMenuHighlight() const noexcept;
+
     /** Physical pixels per logical unit for this context: window scale times display scale. */
     static float getPixelScale (const juce::Graphics&) noexcept;
 
@@ -91,7 +107,8 @@ public:
     void drawPanelEdge (juce::Graphics&, juce::Rectangle<int> area) const;
 
     /** A complete knob: halo, value ring, shadow, cap and pointer.
-        glow is the strength of the halo, 0..1, in looks that have one.
+        glow is the strength of the halo, 0..1, in looks that have one. While Smooth is on
+        the large knob has a glow of its own as well, in every look.
     */
     void drawKnob (juce::Graphics&, juce::Point<float> centre, KnobSize, float proportion,
                    float startAngle, float endAngle, float glow, bool showFocus);
@@ -109,13 +126,19 @@ public:
     */
     void drawDelta (juce::Graphics&, juce::Rectangle<float> area, juce::Colour) const;
 
+    /** A question mark as tall as the area, and a diagonal cross that fills it. */
+    void drawQuestionMark (juce::Graphics&, juce::Rectangle<float> area, juce::Colour) const;
+    void drawCross (juce::Graphics&, juce::Rectangle<float> area, juce::Colour) const;
+
     void drawCheckMark (juce::Graphics&, juce::Rectangle<float> area, juce::Colour) const;
     void drawMenuBackground (juce::Graphics&, juce::Rectangle<float> window) const;
     void drawResizeGrip (juce::Graphics&, juce::Rectangle<float> area, bool emphasised) const;
 
 private:
-    enum class Sprite { largeShadow = 0, smallShadow, largeGlow, smallGlow, thumbShadow };
-    static constexpr size_t numSprites = 5;
+    enum class Sprite { largeShadow = 0, smallShadow, largeGlow, smallGlow, thumbShadow,
+                        largeSecondGlow, smallSecondGlow,   // the look's own halo in the second accent
+                        smoothGlow };                       // the large knob's glow while Smooth is on
+    static constexpr size_t numSprites = 8;
 
     struct CachedSprite
     {
@@ -132,6 +155,7 @@ private:
 
     juce::SharedResourcePointer<FontLibrary> fonts;
     Theme theme;
+    float smoothAmount = 0.0f;
     std::array<Type, numTextRoles> type;
     std::array<CachedSprite, numSprites> sprites;
     juce::Image panelStrip;

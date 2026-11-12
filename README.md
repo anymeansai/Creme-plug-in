@@ -7,12 +7,13 @@ A high-frequency "air" enhancer plug-in (VST3). One big knob adds open, smooth t
 | Control | What it does |
 | --- | --- |
 | **Crème** | The main amount, 0–100 %. At 0 % the plug-in is transparent. |
-| **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the band that is enhanced. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. |
+| **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the band that is enhanced. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. Double-click a handle or the read-out to type a value. |
 | **Mix** | Blends the processed signal with the dry signal. |
 | **Output** | Output trim, −24 to +12 dB. |
 | **Smooth** | Holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level. It never cuts the original signal. Off by default. |
 | **Delta (Δ)** | Plays only what Crème adds, without the dry signal and kept to the range you set, so you can hear what it is doing. Mix and Output still apply. |
 | **Active** | Click-free bypass. |
+| **How to use (?)** | Opens the how-to below inside the plug-in, over the controls. Click it again, press Escape or use the panel's close button to go back. |
 | **Settings (gear)** | Look (Crème Brûlée, Whipped, Espresso) and window size. Both are remembered for every instance. |
 
 Knobs: drag to turn, hold Shift for fine adjustment, double-click to reset, double-click the value to type one.
@@ -111,7 +112,7 @@ ctest --test-dir build -C Release --output-on-failure
 | Path | Contents |
 | --- | --- |
 | `src/dsp/` | The audio engine. No UI code. |
-| `src/ui/` | The editor, the three looks, the range slider and the settings menu. |
+| `src/ui/` | The editor, the three looks, the range slider, the how-to and the settings menu. |
 | `src/Parameters.*` | Parameter ids, ranges and defaults shared by both. |
 | `src/PluginProcessor.*` | The host-facing plug-in: parameters, state, bypass, latency. |
 | `tests/` | Engine tests. |

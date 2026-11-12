@@ -1,6 +1,7 @@
 #include "Editor.h"
 
 #include "HeaderControls.h"
+#include "HelpPanel.h"
 #include "Knob.h"
 #include "LookAndFeel.h"
 #include "Parameters.h"
@@ -21,13 +22,13 @@ namespace
     namespace layout
     {
         constexpr int padX = 24;                    // left and right margins of the panel
-        constexpr int headerCentreY = 40;           // logo, Delta button, "Active" switch and settings button
+        constexpr int headerCentreY = 40;           // logo, Delta button, "Active" switch, help and settings buttons
         constexpr int controlsTop = 62;             // everything below here dims when bypassed
         constexpr int mainKnobCentreY = 190;
         constexpr int rangeTop = 330;
         constexpr int smallKnobCentreY = 489;
         constexpr int smallKnobSpacing = 160;       // between the centres of Mix and Output
-        constexpr int settingsButtonSize = 28;      // the Delta button is the same size
+        constexpr int settingsButtonSize = 28;      // the help and Delta buttons are the same size
         constexpr int deltaGap = 8;                 // between the Delta button and the "Active" label
         constexpr int menuDrop = 14;                // from the settings button down to the menu's panel
     }
@@ -211,8 +212,10 @@ namespace
         Content (ui::Skin& skinToUse, juce::AudioProcessorValueTreeState& state)
             : deltaButton (skinToUse, state),
               activeSwitch (skinToUse, state),
+              helpButton (skinToUse),
               settingsButton (skinToUse),
               controls (skinToUse, state),
+              helpPanel (skinToUse),
               skin (skinToUse)
         {
             setOpaque (true);
@@ -220,12 +223,19 @@ namespace
 
             deltaButton.setComponentID ("delta");
             activeSwitch.setComponentID ("active");
+            helpButton.setComponentID ("help");
             settingsButton.setComponentID ("settings");
+            helpPanel.setComponentID ("help-panel");
 
             addAndMakeVisible (controls);
+            addChildComponent (helpPanel);      // over the controls, while it is open
             addAndMakeVisible (deltaButton);
             addAndMakeVisible (activeSwitch);
+            addAndMakeVisible (helpButton);
             addAndMakeVisible (settingsButton);
+
+            helpButton.onClick = [this] { setHelpOpen (! isHelpOpen()); };
+            helpPanel.onClose = [this] { setHelpOpen (false); };
 
             menuLayer.setInterceptsMouseClicks (false, true);
             addAndMakeVisible (menuLayer);
@@ -257,14 +267,16 @@ namespace
         void resized() override
         {
             controls.setBounds (0, layout::controlsTop, getWidth(), getHeight() - layout::controlsTop);
+            helpPanel.setBounds (controls.getBounds());
 
             const auto buttonSize = layout::settingsButtonSize;
             const auto gearRight = getWidth() - layout::padX + 6;   // the icon is smaller than the button around it
 
             settingsButton.setBounds (gearRight - buttonSize, layout::headerCentreY - buttonSize / 2, buttonSize, buttonSize);
+            helpButton.setBounds (settingsButton.getBounds().translated (-buttonSize, 0));
 
             const auto switchWidth = activeSwitch.getIdealWidth();
-            activeSwitch.setBounds (settingsButton.getX() - 2 - switchWidth, layout::headerCentreY - buttonSize / 2,
+            activeSwitch.setBounds (helpButton.getX() - 2 - switchWidth, layout::headerCentreY - buttonSize / 2,
                                     switchWidth, buttonSize);
 
             deltaButton.setBounds (activeSwitch.getX() - layout::deltaGap - buttonSize, layout::headerCentreY - buttonSize / 2,
@@ -315,13 +327,55 @@ namespace
         void themeChanged()
         {
             resized();
+            helpPanel.themeChanged();
             repaint();
+        }
+
+        //==============================================================================
+        bool isHelpOpen() const noexcept            { return helpPanel.isVisible(); }
+
+        /** Shows the how-to over the controls, or takes it away again. */
+        void setHelpOpen (bool shouldBeOpen)
+        {
+            if (shouldBeOpen == isHelpOpen())
+                return;
+
+            // Focus that is inside the how-to goes back to the button that opens it.
+            if (! shouldBeOpen && helpPanel.hasKeyboardFocus (true))
+                helpButton.grabKeyboardFocus();
+
+            helpPanel.setVisible (shouldBeOpen);
+            helpButton.setToggleState (shouldBeOpen, juce::dontSendNotification);
+
+            // The how-to takes every click that would land on the controls under it. This
+            // keeps the keyboard off them as well.
+            controls.setEnabled (! shouldBeOpen);
+        }
+
+        /** Keys come up to here from whichever control has the focus, if it had no use for them. */
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            const auto mods = key.getModifiers();
+
+            // Anything with Ctrl, Cmd or Alt is left for the host.
+            if (! isHelpOpen() || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+                return false;
+
+            if (key.isKeyCode (juce::KeyPress::escapeKey))
+            {
+                setHelpOpen (false);
+                return true;
+            }
+
+            return helpPanel.scrollWithKey (key);
         }
 
         ui::DeltaButton deltaButton;
         ui::ActiveSwitch activeSwitch;
+        ui::HelpButton helpButton;
         ui::SettingsButton settingsButton;
         Controls controls;
+        ui::HelpPanel helpPanel;        // the how-to: covers the controls while it is open
         juce::Component menuLayer;      // the settings menu is shown in here, above everything else
 
     private:
@@ -350,6 +404,11 @@ struct Editor::Impl final : private ui::Preferences::Listener,
         content.themeChanged();
 
         content.settingsButton.onClick = [this] { showSettingsMenu(); };
+
+        // While Smooth is on the window wears the look's second accent. It comes and goes
+        // with the switch's thumb, and is there from the start if Smooth already is.
+        content.controls.smoothSwitch.onSmoothAmountChanged = [this] (float amount) { setSmoothAmount (amount); };
+        setSmoothAmount (content.controls.smoothSwitch.getSmoothAmount());
 
         preferences->addListener (this);
     }
@@ -385,6 +444,12 @@ struct Editor::Impl final : private ui::Preferences::Listener,
         content.themeChanged();
         editor.sendLookAndFeelChange();   // the sliders rebuild their value boxes in the new type
         editor.repaint();
+    }
+
+    void setSmoothAmount (float amount)
+    {
+        lookAndFeel->setSmoothAmount (amount);
+        content.repaint();
     }
 
     void setWindowScale (float scale)

@@ -27,6 +27,9 @@ struct CapFinish
     Shadow inset;    // bevel inside the edge
     Shadow glow;     // halo behind the cap
 
+    // While Smooth is on: the glow the main knob gains. The look's own halo takes its colour too.
+    Shadow smoothGlow;
+
     juce::Colour pointer;
     float pointerWidth = 3.0f;
 };
@@ -35,6 +38,7 @@ struct CapFinish
 struct Typography
 {
     TextStyle logo, label, switchLabel, valueLarge, value, tick, readout, menuItem, menuHeader;
+    TextStyle helpTitle, help, helpStrong;      // the how-to: its heading, its text and the lead-ins
 };
 
 /** Everything that differs between the three looks. */
@@ -53,6 +57,7 @@ struct Theme
 
     // Controls
     juce::Colour accent, track, switchThumb;
+    juce::Colour smoothAccent;      // stands in for the accent while Smooth is on
     CapFinish cap;
 
     // Settings menu

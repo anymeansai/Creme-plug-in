@@ -1,6 +1,7 @@
 #include "LookAndFeel.h"
 
 #include "Knob.h"
+#include "RangeSlider.h"
 
 #include <cmath>
 
@@ -30,9 +31,13 @@ namespace
         return panelWidth + 2 * metrics::menuMargin - 2 * menuBorder();
     }
 
-    bool belongsToValueBox (const juce::TextEditor& editor) noexcept
+    /** The fields in which a value is typed: a knob's, and the range's for one of its edges. */
+    bool isValueField (const juce::TextEditor& editor) noexcept
     {
-        return dynamic_cast<const ValueBox*> (editor.getParentComponent()) != nullptr;
+        const auto* parent = editor.getParentComponent();
+
+        return dynamic_cast<const ValueBox*> (parent) != nullptr
+            || dynamic_cast<const RangeSlider*> (parent) != nullptr;
     }
 }
 
@@ -46,6 +51,12 @@ CremeLookAndFeel::~CremeLookAndFeel() = default;
 void CremeLookAndFeel::setTheme (ThemeId id)
 {
     skin.setTheme (id);
+    updateColours();
+}
+
+void CremeLookAndFeel::setSmoothAmount (float amount)
+{
+    skin.setSmoothAmount (amount);
     updateColours();
 }
 
@@ -68,7 +79,7 @@ void CremeLookAndFeel::updateColours()
     setColour (juce::TextEditor::outlineColourId, none);
     setColour (juce::TextEditor::focusedOutlineColourId, none);
     setColour (juce::TextEditor::shadowColourId, none);
-    setColour (juce::TextEditor::highlightColourId, theme.accent.withAlpha (0.38f));
+    setColour (juce::TextEditor::highlightColourId, skin.getAccent().withAlpha (0.38f));
     setColour (juce::TextEditor::highlightedTextColourId, theme.ink);
     setColour (juce::CaretComponent::caretColourId, theme.ink);
 
@@ -76,7 +87,7 @@ void CremeLookAndFeel::updateColours()
     setColour (juce::PopupMenu::backgroundColourId, none);
     setColour (juce::PopupMenu::textColourId, theme.ink);
     setColour (juce::PopupMenu::headerTextColourId, theme.soft);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, theme.menuHighlight);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, skin.getMenuHighlight());
     setColour (juce::PopupMenu::highlightedTextColourId, theme.ink);
 }
 
@@ -145,7 +156,7 @@ void CremeLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
 
 void CremeLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor& editor)
 {
-    if (! belongsToValueBox (editor))
+    if (! isValueField (editor))
     {
         juce::LookAndFeel_V4::fillTextEditorBackground (g, width, height, editor);
         return;
@@ -161,13 +172,13 @@ void CremeLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, i
 
     g.setColour (theme.ink.withAlpha (0.06f));
     g.fillRoundedRectangle (field, radius);
-    g.setColour (theme.accent);
+    g.setColour (skin.getAccent());
     g.drawRoundedRectangle (field, radius, line);
 }
 
 void CremeLookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int height, juce::TextEditor& editor)
 {
-    if (! belongsToValueBox (editor))
+    if (! isValueField (editor))
         juce::LookAndFeel_V4::drawTextEditorOutline (g, width, height, editor);
 }
 
@@ -200,7 +211,7 @@ void CremeLookAndFeel::drawPopupMenuItemWithOptions (juce::Graphics& g, const ju
 
     if (isHighlighted && item.isEnabled)
     {
-        g.setColour (theme.menuHighlight);
+        g.setColour (skin.getMenuHighlight());
         g.fillRoundedRectangle (row.reduced (4.0f, 1.0f), juce::jlimit (2.0f, 6.0f, theme.menuRadius - 3.0f));
     }
 

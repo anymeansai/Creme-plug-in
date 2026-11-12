@@ -73,6 +73,14 @@ class SmoothSwitch final : public ParameterSwitch
 public:
     SmoothSwitch (Skin&, juce::AudioProcessorValueTreeState&);
 
+    /** Called on the message thread while the switch moves, from here or from the host:
+        0 is fully off, 1 fully on. Use it to bring in what the interface wears while
+        Smooth is on, in step with the thumb.
+    */
+    std::function<void (float smoothAmount)> onSmoothAmountChanged;
+
+    float getSmoothAmount() const noexcept      { return getThumbPosition(); }
+
     /** Positions the component so that the centre of the switch lands on this point of the
         parent, and the caption on the line at this height of the parent.
     */
@@ -82,6 +90,8 @@ public:
     void paintButton (juce::Graphics&, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
 
 private:
+    void thumbMoved() override;
+
     juce::Rectangle<float> getSwitchArea() const noexcept;
     juce::Rectangle<float> getCaptionArea() const;
 

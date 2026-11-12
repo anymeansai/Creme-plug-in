@@ -11,6 +11,7 @@ namespace
     constexpr float labelGap = 8.0f;        // between "ACTIVE" and the switch
     constexpr float focusMargin = 5.0f;     // room for the keyboard-focus outline
     constexpr float gearSize = 16.0f;
+    constexpr float helpSize = 15.0f;       // the question mark: slender, so a little shorter than the gear is wide
     constexpr float deltaSize = 16.0f;      // the triangle, as large as the gear
     constexpr float deltaDiscSize = 22.0f;  // the lit disc behind it when Delta is on
 
@@ -94,7 +95,9 @@ void DeltaButton::paintButton (juce::Graphics& g, bool shouldDrawButtonAsHighlig
     {
         // Lit: a disc in the accent colour, with the triangle in the colour the switch's
         // thumb has on the same accent.
-        g.setColour (shouldDrawButtonAsDown ? theme.accent.withMultipliedAlpha (0.8f) : theme.accent);
+        const auto accent = skin.getAccent();
+
+        g.setColour (shouldDrawButtonAsDown ? accent.withMultipliedAlpha (0.8f) : accent);
         g.fillEllipse (juce::Rectangle<float> (deltaDiscSize, deltaDiscSize).withCentre (centre));
 
         skin.drawDelta (g, icon, theme.switchThumb);
@@ -120,6 +123,46 @@ void DeltaButton::focusGained (FocusChangeType cause)
 }
 
 void DeltaButton::focusLost (FocusChangeType cause)
+{
+    focusFromKeyboard = false;
+    juce::Button::focusLost (cause);
+}
+
+//==============================================================================
+HelpButton::HelpButton (Skin& skinToUse)
+    : juce::Button ("Help"), skin (skinToUse)
+{
+    setTitle ("How to use");
+    setHelpText (juce::String::fromUTF8 ("How to use Cr\xc3\xa8me"));
+    setTooltip (getHelpText());     // what a screen reader is given as a button's description
+    setToggleable (true);           // on while the how-to is open
+    setWantsKeyboardFocus (true);
+}
+
+void HelpButton::paintButton (juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
+{
+    const auto& theme = skin.getTheme();
+    const auto bounds = getLocalBounds().toFloat();
+    const auto colour = shouldDrawButtonAsDown ? theme.ink.withAlpha (0.8f)
+                      : shouldDrawButtonAsHighlighted || getToggleState() ? theme.ink
+                                                                          : theme.soft;
+
+    skin.drawQuestionMark (g, juce::Rectangle<float> (helpSize, helpSize).withCentre (bounds.getCentre()), colour);
+
+    if (focusFromKeyboard && hasKeyboardFocus (false))
+    {
+        g.setColour (theme.ink.withAlpha (0.45f));
+        g.drawEllipse (juce::Rectangle<float> (gearSize + 7.0f, gearSize + 7.0f).withCentre (bounds.getCentre()), 1.25f);
+    }
+}
+
+void HelpButton::focusGained (FocusChangeType cause)
+{
+    focusFromKeyboard = cause != focusChangedByMouseClick;
+    juce::Button::focusGained (cause);
+}
+
+void HelpButton::focusLost (FocusChangeType cause)
 {
     focusFromKeyboard = false;
     juce::Button::focusLost (cause);

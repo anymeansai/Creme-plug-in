@@ -18,6 +18,11 @@ namespace
     constexpr float tickLength = 4.0f;
     constexpr float tickLabelCentreY = 63.0f;
     constexpr float readoutCentreY = 87.0f;
+    constexpr float readoutGrab = 9.0f;         // how far from the read-out's text a double-click still counts
+    constexpr int fieldHeight = 18;             // the field a value is typed in: down to the component's lower edge
+    constexpr float fieldPadding = 8.0f;        // either side of the longest value it has to hold
+    constexpr float fieldGap = 3.0f;            // between the field and where the value it stands in for began or ended
+    const char* const longestValue = "12.5 kHz";
 
     constexpr float handleHitRadius = metrics::thumbDiameter * 0.5f + 5.0f;
     constexpr float grabBand = 13.0f;           // how far above or below the track the pointer still acts on it
@@ -128,6 +133,58 @@ private:
 };
 
 //==============================================================================
+/** The field in which a value is typed for one edge. It is set up like the one that the
+    knobs' values open, and the look-and-feel draws it the same.
+
+    A click anywhere outside it closes it again. (The keyboard focus alone does not tell:
+    most of the window does not take it.)
+*/
+class RangeSlider::ValueEditor final : public juce::TextEditor
+{
+public:
+    ValueEditor (RangeSlider& ownerToUse, bool isHighEdge)
+        : owner (ownerToUse), highEdge (isHighEdge)
+    {
+        setJustification (juce::Justification::centred);
+        setKeyboardType (juce::TextInputTarget::decimalKeyboard);
+        setPopupMenuEnabled (false);      // no desktop-level menu from inside a plug-in window
+        setScrollbarsShown (false);
+        setInputRestrictions (16);
+        setIndents (0, 0);
+        setBorder ({});
+
+        juce::Desktop::getInstance().addGlobalMouseListener (&clickWatcher);
+    }
+
+    ~ValueEditor() override
+    {
+        juce::Desktop::getInstance().removeGlobalMouseListener (&clickWatcher);
+    }
+
+    bool isForHighEdge() const noexcept     { return highEdge; }
+
+private:
+    struct ClickWatcher final : public juce::MouseListener
+    {
+        explicit ClickWatcher (ValueEditor& editorToWatch) : editor (editorToWatch) {}
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.eventComponent != &editor && ! editor.isParentOf (e.eventComponent))
+                editor.owner.hideValueEditor (false);   // deletes the editor, and this with it
+        }
+
+        ValueEditor& editor;
+    };
+
+    RangeSlider& owner;
+    const bool highEdge;
+    ClickWatcher clickWatcher { *this };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ValueEditor)
+};
+
+//==============================================================================
 RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& state)
     : skin (skinToUse),
       lowParameter (state.getParameter (params::id::lowFreq)),
@@ -139,7 +196,8 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
 
     setTitle ("Range");
     setHelpText ("The frequency band that is enhanced. Drag a handle to move one edge, drag the bar between "
-                 "the handles to move both, double-click to reset.");
+                 "the handles to move both, double-click a handle or the read-out to type a value, "
+                 "double-click the track to reset.");
     setWantsKeyboardFocus (false);
 
     lowProxy = std::make_unique<EdgeProxy> (*this, false);
@@ -164,7 +222,8 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
 
 RangeSlider::~RangeSlider()
 {
-    endGesture();   // in case the window closes in the middle of a drag
+    hideValueEditor (false);    // in case the window closes while a value is being typed,
+    endGesture();               // or in the middle of a drag
 }
 
 //==============================================================================
@@ -227,6 +286,29 @@ RangeSlider::Part RangeSlider::getPartAt (juce::Point<float> position) const noe
         return toLow <= toHigh ? Part::low : Part::high;
 
     return position.x > lowX && position.x < highX ? Part::bar : Part::none;
+}
+
+RangeSlider::ReadoutSpan RangeSlider::getReadoutSpan() const
+{
+    const auto range = getShownRange();
+    const auto width = skin.getTextWidth (TextRole::readout, getReadout());
+    const auto left = (static_cast<float> (getWidth()) - width) * 0.5f;
+
+    return { left,
+             left + skin.getTextWidth (TextRole::readout, params::formatFrequency (range.low)),
+             left + width - skin.getTextWidth (TextRole::readout, params::formatFrequency (range.high)),
+             left + width };
+}
+
+RangeSlider::Part RangeSlider::getReadoutHalfAt (juce::Point<float> position) const
+{
+    const auto text = getReadoutSpan();
+
+    if (std::abs (position.y - readoutCentreY) > readoutGrab
+        || position.x < text.left - readoutGrab || position.x > text.right + readoutGrab)
+        return Part::none;
+
+    return position.x < (text.lowRight + text.highLeft) * 0.5f ? Part::low : Part::high;
 }
 
 //==============================================================================
@@ -352,12 +434,89 @@ void RangeSlider::setEdgeAsCompleteGesture (bool highEdge, float hz)
 }
 
 //==============================================================================
+void RangeSlider::showValueEditor (bool highEdge)
+{
+    if (lowAttachment == nullptr || highAttachment == nullptr || draggedPart != Part::none)
+        return;
+
+    hideValueEditor (false);
+
+    const auto text = params::formatFrequency (getEdge (highEdge));
+
+    valueTyped = false;
+    valueEditor = std::make_unique<ValueEditor> (*this, highEdge);
+    valueEditor->setTitle ((highEdge ? highProxy : lowProxy)->getTitle());
+    addAndMakeVisible (*valueEditor);
+    valueEditor->applyFontToAllText (skin.getType (TextRole::readout).font);
+    valueEditor->setText (text, false);
+    valueEditor->addListener (this);
+    placeValueEditor();
+
+    if (isShowing())
+        valueEditor->grabKeyboardFocus();
+
+    if (valueEditor != nullptr)     // the focus changing hands may have closed it again
+        valueEditor->setHighlightedRegion ({ 0, text.length() });
+
+    repaint();
+}
+
+void RangeSlider::hideValueEditor (bool applyTypedValue)
+{
+    if (valueEditor == nullptr)
+        return;
+
+    // The field goes first, so that nothing the new value sets off can come back to it.
+    auto editor = std::move (valueEditor);
+    const auto highEdge = editor->isForHighEdge();
+    const auto text = editor->getText().trim();
+
+    // The focus it holds is given up, not left to fall to the first control in the window.
+    if (editor->hasKeyboardFocus (true))
+        editor->giveAwayKeyboardFocus();
+
+    editor.reset();
+    repaint();
+
+    // Text with no number in it changes nothing, and neither does text that was never touched:
+    // it is the value as the read-out rounds it.
+    if (applyTypedValue && valueTyped && text.containsAnyOf ("0123456789"))
+        setEdgeAsCompleteGesture (highEdge, params::parseFrequency (text));
+}
+
+void RangeSlider::placeValueEditor()
+{
+    if (valueEditor == nullptr)
+        return;
+
+    // The dash and the other value stay where they are; the field goes next to the dash.
+    const auto text = getReadoutSpan();
+    const auto width = juce::roundToInt (skin.getTextWidth (TextRole::readout, longestValue) + 2.0f * fieldPadding);
+    const auto x = valueEditor->isForHighEdge() ? juce::roundToInt (text.highLeft + fieldGap)
+                                                : juce::roundToInt (text.lowRight - fieldGap) - width;
+
+    valueEditor->setBounds (x, juce::roundToInt (readoutCentreY) - fieldHeight / 2, width, fieldHeight);
+}
+
+void RangeSlider::textEditorTextChanged (juce::TextEditor&)         { valueTyped = true; }
+void RangeSlider::textEditorReturnKeyPressed (juce::TextEditor&)    { hideValueEditor (true); }
+void RangeSlider::textEditorEscapeKeyPressed (juce::TextEditor&)    { hideValueEditor (false); }
+
+void RangeSlider::textEditorFocusLost (juce::TextEditor&)
+{
+    // (This arrives a moment after the event; the focus may be back by now.)
+    if (valueEditor != nullptr && ! valueEditor->hasKeyboardFocus (true))
+        hideValueEditor (false);
+}
+
+//==============================================================================
 void RangeSlider::parameterChanged()
 {
     wheelTravel = 0.0f;     // it was collected for the values as they were
 
     setDescription (getReadout());
     updateProxies();
+    placeValueEditor();
     repaint();
 }
 
@@ -394,6 +553,12 @@ void RangeSlider::setHoveredPart (Part part)
 void RangeSlider::resized()
 {
     updateProxies();
+    placeValueEditor();
+}
+
+void RangeSlider::lookAndFeelChanged()
+{
+    hideValueEditor (false);    // it was set in the type of the look that has gone
 }
 
 std::unique_ptr<juce::AccessibilityHandler> RangeSlider::createAccessibilityHandler()
@@ -421,6 +586,9 @@ void RangeSlider::mouseDown (const juce::MouseEvent& e)
 
     auto part = getPartAt (e.position);
     auto jumpToPointer = false;
+
+    if (e.getNumberOfClicks() < 2)
+        clickedPart = part;
 
     if (part == Part::none)
     {
@@ -500,10 +668,23 @@ void RangeSlider::mouseUp (const juce::MouseEvent& e)
 
 void RangeSlider::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu() || lowAttachment == nullptr || highAttachment == nullptr || draggedPart != Part::none
-        || std::abs (e.position.y - getTrackY()) > grabBand)
+    if (e.mods.isPopupMenu() || lowAttachment == nullptr || highAttachment == nullptr || draggedPart != Part::none)
         return;
 
+    // On one half of the read-out, or on a handle: type a value for that edge.
+    const auto onTrack = std::abs (e.position.y - getTrackY()) <= grabBand;
+    const auto edge = onTrack ? clickedPart : getReadoutHalfAt (e.position);
+
+    if (edge == Part::low || edge == Part::high)
+    {
+        showValueEditor (edge == Part::high);
+        return;
+    }
+
+    if (! onTrack)
+        return;
+
+    // Anywhere else on the track: back to the defaults.
     const auto lowDefault = defaultOf (*lowParameter);
     const auto highDefault = defaultOf (*highParameter);
 
@@ -591,7 +772,7 @@ void RangeSlider::paint (juce::Graphics& g)
     const auto barActive = hoveredPart == Part::bar || draggedPart == Part::bar;
     const auto bandThickness = trackThickness + (barActive ? 2.0f : 0.0f);
 
-    g.setColour (theme.accent);
+    g.setColour (skin.getAccent());
     g.fillRoundedRectangle (lowX, y - bandThickness * 0.5f, highX - lowX, bandThickness, bandThickness * 0.5f);
 
     // Frequency scale
@@ -610,9 +791,22 @@ void RangeSlider::paint (juce::Graphics& g)
                        juce::Justification::horizontallyCentred, theme.soft);
     }
 
-    // Handles
-    skin.drawThumb (g, { lowX, y }, hoveredPart == Part::low || draggedPart == Part::low);
-    skin.drawThumb (g, { highX, y }, hoveredPart == Part::high || draggedPart == Part::high);
+    // Handles. The one a value is being typed for stands out, as under the pointer.
+    const auto editedPart = valueEditor == nullptr ? Part::none
+                          : valueEditor->isForHighEdge() ? Part::high : Part::low;
+
+    skin.drawThumb (g, { lowX, y }, hoveredPart == Part::low || draggedPart == Part::low || editedPart == Part::low);
+    skin.drawThumb (g, { highX, y }, hoveredPart == Part::high || draggedPart == Part::high || editedPart == Part::high);
+
+    // Read-out. A value that is being typed is in its field, not here.
+    if (editedPart != Part::none)
+    {
+        const auto text = getReadoutSpan();
+
+        g.reduceClipRegion (editedPart == Part::high
+                                ? getLocalBounds().withRight (static_cast<int> (std::floor (text.highLeft)))
+                                : getLocalBounds().withLeft (static_cast<int> (std::ceil (text.lowRight))));
+    }
 
     skin.drawText (g, TextRole::readout, getReadout(), centreX, readoutCentreY,
                    juce::Justification::horizontallyCentred, theme.ink);

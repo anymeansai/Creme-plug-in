@@ -91,7 +91,10 @@ void ParameterSwitch::moveTo (bool on)
 void ParameterSwitch::timerCallback()
 {
     const auto elapsed = static_cast<float> (juce::Time::getMillisecondCounter() - glideStart);
-    const auto t = juce::jlimit (0.0f, 1.0f, elapsed / static_cast<float> (glideMilliseconds));
+
+    // A window that has gone from the screen in the middle of a glide has nobody watching
+    // the rest of it: the glide ends here.
+    const auto t = isShowing() ? juce::jlimit (0.0f, 1.0f, elapsed / static_cast<float> (glideMilliseconds)) : 1.0f;
     const auto eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);     // ease out
 
     if (t >= 1.0f)
@@ -131,6 +134,12 @@ SmoothSwitch::SmoothSwitch (Skin& skinToUse, juce::AudioProcessorValueTreeState&
     setTitle ("Smooth");
     setHelpText ("Hold the lift back where the sound is already harsh");
     setTooltip (getHelpText());     // what a screen reader is given as a button's description
+}
+
+void SmoothSwitch::thumbMoved()
+{
+    if (onSmoothAmountChanged != nullptr)
+        onSmoothAmountChanged (getThumbPosition());
 }
 
 void SmoothSwitch::setSwitchCentre (juce::Point<int> centreInParent, int captionCentreYInParent)

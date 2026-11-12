@@ -20,6 +20,11 @@ public:
 
     void setTheme (ThemeId);
 
+    /** Moves the look towards its second accent (see Skin::setSmoothAmount) and the colours
+        that are made from the accent with it. Repaint afterwards.
+    */
+    void setSmoothAmount (float amount);
+
     //==============================================================================
     void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height,
                            float sliderPosProportional, float rotaryStartAngle, float rotaryEndAngle,

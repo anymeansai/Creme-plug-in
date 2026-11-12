@@ -4,23 +4,28 @@
 //
 // For each of the three looks it writes
 //
-//   creme-<look>.png            a representative state, window at 100 %
-//   creme-<look>-default.png    every parameter at its default
-//   creme-<look>-bypassed.png   the representative state, bypassed
-//   creme-<look>-delta.png      the representative state with Delta on
-//   creme-<look>-smooth.png     the representative state with Smooth on
-//   creme-<look>-menu.png       with the settings menu open
-//   creme-<look>-edit.png       while a value is being typed
-//   creme-<look>-150.png        window at 150 %, one image pixel per logical pixel
-//   creme-<look>-75.png         window at 75 %, one image pixel per logical pixel
+//   creme-<look>.png                   a representative state, window at 100 %
+//   creme-<look>-default.png           every parameter at its default
+//   creme-<look>-bypassed.png          the representative state, bypassed
+//   creme-<look>-delta.png             the representative state with Delta on
+//   creme-<look>-smooth.png            the representative state with Smooth on
+//   creme-<look>-smooth-bypassed.png   the same, bypassed
+//   creme-<look>-menu.png              with the settings menu open
+//   creme-<look>-help.png              with the how-to open
+//   creme-<look>-edit.png              while a value is being typed
+//   creme-<look>-range-edit.png        while a value is being typed for the high edge of the range
+//   creme-<look>-150.png               window at 150 %, one image pixel per logical pixel
+//   creme-<look>-75.png                window at 75 %, one image pixel per logical pixel
 //
-// The first seven are rendered at <pixel-scale> image pixels per logical pixel
-// (default 2, i.e. as on a HiDPI display). Smooth is off in all but the one that shows it on.
+// The first ten are rendered at <pixel-scale> image pixels per logical pixel
+// (default 2, i.e. as on a HiDPI display). Smooth is off in all but the two that show it
+// on, and the how-to is closed in all but the one that shows it.
 //
 // On Linux run it under a virtual display:  xvfb-run -a CremeSnapshot out
 
 #include "Parameters.h"
 #include "ui/Editor.h"
+#include "ui/RangeSlider.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -187,6 +192,10 @@ int main (int argc, char* argv[])
             pump (50);
             save (base + "-smooth", pixelScale);
 
+            setRepresentativeState (host.state, true, false, true);
+            pump (50);
+            save (base + "-smooth-bypassed", pixelScale);
+
             setRepresentativeState (host.state, false);
             pump (50);
 
@@ -206,6 +215,25 @@ int main (int argc, char* argv[])
                 ok = false;
             }
 
+            // The how-to opens over the controls, and closes again with the button that opened it.
+            if (auto* help = dynamic_cast<juce::Button*> (findComponentWithId (editor, "help")))
+            {
+                if (help->onClick != nullptr)
+                    help->onClick();
+
+                save (base + "-help", pixelScale);
+
+                if (help->onClick != nullptr)
+                    help->onClick();
+
+                pump (50);
+            }
+            else
+            {
+                std::cerr << "No help button found" << std::endl;
+                ok = false;
+            }
+
             // Typing a value: double-clicking a value opens an editor in its place.
             if (auto* knob = findComponentWithId (editor, "creme"))
             {
@@ -219,6 +247,20 @@ int main (int argc, char* argv[])
                         pump (50);
                     }
                 }
+            }
+
+            // The range: double-clicking a handle opens an editor in place of its half of the read-out.
+            if (auto* range = dynamic_cast<creme::ui::RangeSlider*> (findComponentWithId (editor, "range")))
+            {
+                range->showValueEditor (true);
+                save (base + "-range-edit", pixelScale);
+                range->hideValueEditor (false);
+                pump (50);
+            }
+            else
+            {
+                std::cerr << "No range slider found" << std::endl;
+                ok = false;
             }
 
             setWindowScale (editor, 1.5f);

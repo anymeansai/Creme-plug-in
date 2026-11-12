@@ -37,6 +37,7 @@ namespace
         t.ink = rgb (0x3b2616);
         t.soft = rgb (0x8a6a48);
         t.accent = rgb (0xc9862f);
+        t.smoothAccent = rgb (0xd76e7e);    // strawberries and cream
         t.track = rgb (0xdcc59c);
         t.switchThumb = rgb (0xfff6e2);
 
@@ -46,6 +47,7 @@ namespace
         t.cap.bodyStop = 0.6f;
         t.cap.drop = shadow (6.0f, 12.0f, rgba (74, 45, 16, 0.40f));
         t.cap.inset = shadow (2.0f, 2.0f, rgba (255, 236, 190, 0.70f));
+        t.cap.smoothGlow = shadow (0.0f, 40.0f, rgba (215, 110, 126, 0.60f));
         t.cap.pointer = rgb (0x3b2616);
         t.cap.pointerWidth = 3.0f;
 
@@ -64,6 +66,9 @@ namespace
         t.type.readout     = text (Face::frauncesRegular, 13.0f);
         t.type.menuItem    = text (Face::jostRegular, 13.5f, 0.01f);
         t.type.menuHeader  = text (Face::jostMedium, 9.5f, 0.18f);
+        t.type.helpTitle   = text (Face::jostMedium, 11.0f, 0.18f);
+        t.type.help        = text (Face::jostRegular, 14.5f, 0.01f);
+        t.type.helpStrong  = text (Face::jostMedium, 14.5f, 0.01f);
         return t;
     }
 
@@ -80,6 +85,7 @@ namespace
         t.ink = rgb (0x3d3b3a);
         t.soft = rgb (0xa09c98);
         t.accent = rgb (0xf2a9b8);
+        t.smoothAccent = rgb (0xbcaaf0);    // lavender
         t.track = rgb (0xebe8e3);
         t.switchThumb = rgb (0xffffff);
 
@@ -89,6 +95,7 @@ namespace
         t.cap.bodyStop = 0.6f;
         t.cap.drop = shadow (8.0f, 18.0f, rgba (60, 50, 40, 0.14f));
         t.cap.glow = shadow (0.0f, 34.0f, rgba (242, 169, 184, 0.55f));
+        t.cap.smoothGlow = shadow (0.0f, 44.0f, rgba (188, 170, 240, 0.35f));
         t.cap.pointer = rgb (0x3d3b3a);
         t.cap.pointerWidth = 2.0f;
 
@@ -107,6 +114,9 @@ namespace
         t.type.readout     = text (Face::jostRegular, 13.0f, 0.0f, true);
         t.type.menuItem    = text (Face::jostRegular, 13.5f, 0.01f);
         t.type.menuHeader  = text (Face::jostMedium, 9.5f, 0.18f);
+        t.type.helpTitle   = text (Face::jostMedium, 11.0f, 0.18f);
+        t.type.help        = text (Face::jostRegular, 14.5f, 0.01f);
+        t.type.helpStrong  = text (Face::jostMedium, 14.5f, 0.01f);
         return t;
     }
 
@@ -123,6 +133,7 @@ namespace
         t.ink = rgb (0xefe2c8);
         t.soft = rgb (0xa48f73);
         t.accent = rgb (0xc9a45a);
+        t.smoothAccent = rgb (0xb4c4cf);    // cool pearl
         t.track = rgb (0x40342b);
         t.switchThumb = rgb (0x1b1512);
 
@@ -132,6 +143,7 @@ namespace
         t.cap.bodyStop = 0.65f;
         t.cap.drop = shadow (6.0f, 14.0f, rgba (0, 0, 0, 0.60f));
         t.cap.inset = shadow (-2.0f, 3.0f, rgba (90, 70, 40, 0.35f));
+        t.cap.smoothGlow = shadow (0.0f, 40.0f, rgba (180, 196, 207, 0.42f));
         t.cap.pointer = rgb (0x2a211c);
         t.cap.pointerWidth = 3.0f;
 
@@ -150,6 +162,9 @@ namespace
         t.type.readout     = text (Face::dmMonoRegular, 13.0f);
         t.type.menuItem    = text (Face::spaceGroteskRegular, 13.0f, 0.01f);
         t.type.menuHeader  = text (Face::spaceGroteskMedium, 9.5f, 0.18f);
+        t.type.helpTitle   = text (Face::spaceGroteskMedium, 11.0f, 0.18f);
+        t.type.help        = text (Face::spaceGroteskRegular, 13.0f, 0.01f);
+        t.type.helpStrong  = text (Face::spaceGroteskSemiBold, 13.0f, 0.01f);
         return t;
     }
 }

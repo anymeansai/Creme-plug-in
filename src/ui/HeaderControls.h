@@ -55,6 +55,28 @@ private:
 };
 
 //==============================================================================
+/** The small question mark that opens and closes the how-to. It is not a parameter.
+
+    Its toggle state says whether the how-to is open, which is when the mark is drawn in
+    full ink. Whoever shows the how-to sets it.
+*/
+class HelpButton final : public juce::Button
+{
+public:
+    explicit HelpButton (Skin&);
+
+    void paintButton (juce::Graphics&, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+    void focusGained (FocusChangeType) override;
+    void focusLost (FocusChangeType) override;
+
+private:
+    Skin& skin;
+    bool focusFromKeyboard = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HelpButton)
+};
+
+//==============================================================================
 /** The small gear that opens the settings menu. */
 class SettingsButton final : public juce::Button
 {

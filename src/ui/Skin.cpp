@@ -221,6 +221,9 @@ void Skin::rebuildType()
     make (TextRole::readout,     theme.type.readout);
     make (TextRole::menuItem,    theme.type.menuItem);
     make (TextRole::menuHeader,  theme.type.menuHeader);
+    make (TextRole::helpTitle,   theme.type.helpTitle);
+    make (TextRole::help,        theme.type.help);
+    make (TextRole::helpStrong,  theme.type.helpStrong);
 }
 
 void Skin::clearCaches()
@@ -234,6 +237,22 @@ void Skin::clearCaches()
 const Type& Skin::getType (TextRole role) const noexcept
 {
     return type[juce::jmin (static_cast<size_t> (role), numTextRoles - 1)];
+}
+
+void Skin::setSmoothAmount (float amount) noexcept
+{
+    smoothAmount = juce::jlimit (0.0f, 1.0f, amount);
+}
+
+juce::Colour Skin::getAccent() const noexcept
+{
+    return theme.accent.interpolatedWith (theme.smoothAccent, smoothAmount);
+}
+
+juce::Colour Skin::getMenuHighlight() const noexcept
+{
+    return theme.menuHighlight.interpolatedWith (theme.smoothAccent.withAlpha (theme.menuHighlight.getFloatAlpha()),
+                                                 smoothAmount);
 }
 
 float Skin::getPixelScale (const juce::Graphics& g) noexcept
@@ -347,6 +366,8 @@ const Skin::CachedSprite& Skin::getSprite (Sprite id, float contextScale)
     const auto smallCap = metrics::smallKnobDiameter * metrics::capRatio * 0.5f;
     const auto& cap = theme.cap;
 
+    const auto secondGlow = cap.smoothGlow.colour.withAlpha (1.0f);
+
     auto radius = largeCap;
     auto blur = 0.0f;
     juce::Colour colour;
@@ -363,6 +384,9 @@ const Skin::CachedSprite& Skin::getSprite (Sprite id, float contextScale)
                                     colour = cap.drop.colour;
                                     wanted = cap.drop.enabled;
                                     break;
+        case Sprite::largeSecondGlow:   radius = largeCap;  blur = cap.glow.blur;         colour = secondGlow;  wanted = cap.glow.enabled;        break;
+        case Sprite::smallSecondGlow:   radius = smallCap;  blur = cap.glow.blur * 0.6f;  colour = secondGlow;  wanted = cap.glow.enabled;        break;
+        case Sprite::smoothGlow:        radius = largeCap;  blur = cap.smoothGlow.blur;   colour = secondGlow;  wanted = cap.smoothGlow.enabled;  break;
     }
 
     sprite = {};
@@ -432,10 +456,18 @@ void Skin::drawKnob (juce::Graphics& g, juce::Point<float> centre, KnobSize size
     const auto position = juce::jlimit (0.0f, 1.0f, proportion);
     const auto angle = startAngle + position * (endAngle - startAngle);
 
-    // Halo behind everything
+    // Halo behind everything. As Smooth comes on it turns to the second accent, and the
+    // large knob gains a glow in every look.
     if (cap.glow.enabled)
-        drawSprite (g, large ? Sprite::largeGlow : Sprite::smallGlow, centre,
-                    cap.glow.colour.getFloatAlpha() * juce::jmax (0.0f, glow));
+    {
+        const auto opacity = cap.glow.colour.getFloatAlpha() * juce::jmax (0.0f, glow);
+
+        drawSprite (g, large ? Sprite::largeGlow : Sprite::smallGlow, centre, opacity * (1.0f - smoothAmount));
+        drawSprite (g, large ? Sprite::largeSecondGlow : Sprite::smallSecondGlow, centre, opacity * smoothAmount);
+    }
+
+    if (large)
+        drawSprite (g, Sprite::smoothGlow, centre, cap.smoothGlow.colour.getFloatAlpha() * smoothAmount);
 
     // Value ring: the track first, then the lit part over it
     {
@@ -452,7 +484,7 @@ void Skin::drawKnob (juce::Graphics& g, juce::Point<float> centre, KnobSize size
         {
             juce::Path lit;
             lit.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, angle, true);
-            g.setColour (theme.accent);
+            g.setColour (getAccent());
             g.strokePath (lit, stroke);
         }
     }
@@ -493,7 +525,7 @@ void Skin::drawThumb (juce::Graphics& g, juce::Point<float> centre, bool emphasi
 
     if (emphasised)
     {
-        g.setColour (theme.accent.withAlpha (0.28f));
+        g.setColour (getAccent().withAlpha (0.28f));
         g.fillEllipse (squareAround (centre, radius + 5.0f));
     }
 
@@ -510,7 +542,7 @@ void Skin::drawSwitch (juce::Graphics& g, juce::Rectangle<float> area, float pos
     const auto inset = area.getHeight() / 9.0f;     // 2 around the thumb of the header's switch
     const auto thumb = area.getHeight() - inset * 2.0f;
 
-    g.setColour (theme.track.interpolatedWith (theme.accent, on));
+    g.setColour (theme.track.interpolatedWith (getAccent(), on));
     g.fillRoundedRectangle (area, area.getHeight() * 0.5f);
 
     g.setColour (theme.switchThumb);
@@ -578,6 +610,47 @@ void Skin::drawDelta (juce::Graphics& g, juce::Rectangle<float> area, juce::Colo
 
     g.setColour (colour);
     g.strokePath (triangle, juce::PathStrokeType (lineWidth, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void Skin::drawQuestionMark (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour) const
+{
+    const auto size = area.getHeight();
+    const auto lineWidth = size * 0.11f;
+    const auto x = area.getCentreX();
+    const auto top = area.getY();
+
+    // Drawn as a path, like the delta: the same mark in every look, crisp at every size.
+    // The hook: most of a circle, from its left round over the top, running out into the stem.
+    const auto radius = size * 0.235f;
+    const auto hookCentreY = top + lineWidth * 0.5f + radius;
+
+    juce::Path mark;
+    mark.addCentredArc (x, hookCentreY, radius, radius, 0.0f,
+                        juce::MathConstants<float>::pi * -0.56f, juce::MathConstants<float>::pi * 0.82f, true);
+    mark.quadraticTo (x, hookCentreY + radius * 1.18f, x, top + size * 0.68f);
+
+    g.setColour (colour);
+    g.strokePath (mark, juce::PathStrokeType (lineWidth, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    const auto dot = lineWidth * 0.68f;
+    g.fillEllipse (squareAround ({ x, area.getBottom() - dot }, dot));
+}
+
+void Skin::drawCross (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour) const
+{
+    const auto size = juce::jmin (area.getWidth(), area.getHeight());
+    const auto lineWidth = size * 0.14f;
+    const auto arm = (size - lineWidth) * 0.5f;
+    const auto centre = area.getCentre();
+
+    juce::Path cross;
+    cross.startNewSubPath (centre.x - arm, centre.y - arm);
+    cross.lineTo (centre.x + arm, centre.y + arm);
+    cross.startNewSubPath (centre.x + arm, centre.y - arm);
+    cross.lineTo (centre.x - arm, centre.y + arm);
+
+    g.setColour (colour);
+    g.strokePath (cross, juce::PathStrokeType (lineWidth, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void Skin::drawCheckMark (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour) const

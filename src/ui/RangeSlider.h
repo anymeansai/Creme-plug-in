@@ -14,13 +14,15 @@ namespace creme::ui
       - click the track outside the range to bring the nearer handle there;
       - hold Shift (or Ctrl/Cmd) for fine adjustment;
       - the mouse wheel nudges the handle nearest the pointer;
-      - double-click resets both edges to their defaults.
+      - double-click a handle, or its half of the read-out, to type a value for that edge;
+      - double-click the track to reset both edges to their defaults.
 
     Every change goes through a juce::ParameterAttachment with a begin/end gesture,
     so host automation and undo behave. The control always draws a legal range, even
     if the host automates the two parameters into an illegal pair.
 */
-class RangeSlider final : public juce::Component
+class RangeSlider final : public juce::Component,
+                          private juce::TextEditor::Listener
 {
 public:
     RangeSlider (Skin&, juce::AudioProcessorValueTreeState&);
@@ -28,8 +30,18 @@ public:
 
     static constexpr int preferredHeight = 96;
 
+    /** Opens a field for typing a value for one edge, in place of that edge's half of the
+        read-out, as a double-click on its handle does. Return applies what was typed, as
+        one complete gesture; Escape, or a click anywhere else, leaves the edge alone.
+    */
+    void showValueEditor (bool highEdge);
+
+    /** Closes that field. What was typed is applied if asked for, and otherwise forgotten. */
+    void hideValueEditor (bool applyTypedValue);
+
     void paint (juce::Graphics&) override;
     void resized() override;
+    void lookAndFeelChanged() override;
 
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
@@ -46,8 +58,10 @@ private:
 
     class EdgeProxy;
     friend class EdgeProxy;
+    class ValueEditor;
 
     struct Range { float low, high; };
+    struct ReadoutSpan { float left, lowRight, highLeft, right; };     // of the read-out's text and its two values
 
     // The legal range currently shown
     Range getShownRange() const noexcept;
@@ -61,6 +75,8 @@ private:
     float proportionForX (float x) const noexcept;
     Part getPartAt (juce::Point<float>) const noexcept;
     Part getNearestHandle (float x) const noexcept;
+    ReadoutSpan getReadoutSpan() const;
+    Part getReadoutHalfAt (juce::Point<float>) const;
 
     // Legal values
     float snapLow (float hz) const noexcept;
@@ -78,6 +94,12 @@ private:
     void parameterChanged();
     void setHoveredPart (Part);
     void updateProxies();
+    void placeValueEditor();
+
+    void textEditorTextChanged (juce::TextEditor&) override;
+    void textEditorReturnKeyPressed (juce::TextEditor&) override;
+    void textEditorEscapeKeyPressed (juce::TextEditor&) override;
+    void textEditorFocusLost (juce::TextEditor&) override;
 
     Skin& skin;
     juce::RangedAudioParameter* lowParameter = nullptr;
@@ -87,6 +109,7 @@ private:
 
     Part hoveredPart = Part::none;
     Part draggedPart = Part::none;
+    Part clickedPart = Part::none;          // what the first click of a double-click landed on
     bool fineDrag = false;
     float dragProportion = 0.0f;            // where the dragged edge (the low one, for the bar) wants to be
     float grabOffset = 0.0f;                // pointer x minus the dragged edge's x when it was grabbed
@@ -97,6 +120,8 @@ private:
     juce::Time lastWheelTime;               // of the last wheel movement that was for an edge
 
     std::unique_ptr<EdgeProxy> lowProxy, highProxy;
+    std::unique_ptr<ValueEditor> valueEditor;   // there only while a value is being typed
+    bool valueTyped = false;                    // whether its text has been touched
 
     // Destroyed first, so that no parameter callback can arrive during destruction.
     std::unique_ptr<juce::ParameterAttachment> lowAttachment, highAttachment;
