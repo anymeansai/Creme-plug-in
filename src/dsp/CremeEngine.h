@@ -56,8 +56,7 @@ public:
 
     /** The cream stage (density and sheen) is part of the chain unless this turns it off.
         Off, the engine is exactly what it was before the stage, for comparisons in the tests;
-        the plug-in turns it off until the stage ships (see PluginProcessor.cpp).
-        Takes effect at the next prepare() or reset(). */
+        the plug-in never turns it off. Takes effect at the next prepare() or reset(). */
     void setCreamStage (bool enabled) noexcept;
 
     /** Turns the measurement behind getMetering() on or off. Any thread (an atomic flag);

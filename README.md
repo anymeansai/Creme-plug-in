@@ -24,7 +24,7 @@ Knobs: drag to turn, hold Shift for fine adjustment, double-click to reset, doub
 The numbers below follow published advice from mixing and mastering engineers (sources at the end of this section), translated into Crème's controls. They are starting points; your ears and a reference track decide. Crème's defaults (20 %, from 10 kHz, open top) sit in the middle of them.
 
 1. **Fix first, add air last.** Put Crème after compression and de-essing. Engineers treat sibilance and harshness before they brighten, because a lift makes both worse.
-2. **Use little.** Each 10 % of Crème is about 1 dB of lift.
+2. **Use little.** Each 10 % of Crème is about 1 dB of lift on a well-balanced track; a dull track gets a little more, a bright one and loud peaks a little less.
    - **Mix bus or master:** 10–20 % (1–2 dB).
    - **Vocal or a single instrument:** 15–30 % (1.5–3 dB); more only on a dark recording.
    - Above that it is an effect, not a polish.
@@ -47,11 +47,12 @@ Where the numbers come from:
 
 Crème only ever adds to the dry signal: it works out the "air" that a smooth shelf (or band) would add and mixes that in, so at 0 % the output is the input, bit for bit.
 
-- **The curve.** With the top open, a maximally flat shelf rises through the low handle, up to +11 dB at 100 %. With the high handle below 20 kHz it becomes a flat-topped band between the two handles. The handles sit on the half-lift points. Each quarter turn of Crème adds the same number of decibels.
-- **The same at every sample rate.** The filters are fitted to their analog curves right up the top octave, so 44.1 kHz sounds like 192 kHz without oversampling.
+- **The curve.** With the top open, a maximally flat shelf rises through the low handle, up to +11 dB at 100 %. With the high handle below 20 kHz it becomes a flat-topped band between the two handles. The handles sit on the half-lift points. Each quarter turn of Crème adds the same number of decibels. A track with a balanced top (like pink noise) gets exactly this curve.
+- **Creamy, not just brighter.** Crème listens to the top of the track against its own body. Quiet air, such as a breath, the room or the tail of a cymbal, is lifted a little more than the loud highs, while loud bright peaks such as a hard "s" or a stick hit are lifted less and come out rounder; a dull track gets a little more lift overall and an already bright one a little less. A touch of harmonic sheen, made from the octave just below the range, gives even a dull recording some new air; it is too quiet to hear as a boost of its own.
+- **The same at every sample rate.** The filters are fitted to their analog curves right up the top octave, so 44.1 kHz sounds like 192 kHz without oversampling the lift.
 - **Gentle on loud, bright moments.** A slow, stereo-linked leveller acts on the added air only. Quiet detail gets the full lift; a loud "s" or cymbal hit gets a little less. It adds no harmonics.
-- **Smooth.** With the Smooth switch on, Crème looks at the track's spectrum and holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level. It never cuts the original signal.
-- **No latency**, and no aliasing: there is nothing non-linear at audio rate.
+- **Smooth.** With the Smooth switch on, Crème looks at the track's spectrum and holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level, the sheen included. It never cuts the original signal.
+- **No latency**, and no aliasing: below 88.2 kHz the sheen is made at twice the sample rate, and only what falls inside the range is kept.
 
 ## Install
 
