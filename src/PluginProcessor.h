@@ -1,13 +1,17 @@
 #pragma once
 
+#include "Metering.h"
 #include "dsp/CremeEngine.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <atomic>
+
 namespace creme
 {
 
-class Processor final : public juce::AudioProcessor
+class Processor final : public juce::AudioProcessor,
+                        public MeterSource
 {
 public:
     Processor();
@@ -45,6 +49,11 @@ public:
 
     juce::AudioProcessorValueTreeState& getState() noexcept { return state; }
 
+    // MeterSource: the engine measures only while at least one editor is showing the meter,
+    // and there is a reading only while the host is running the plug-in.
+    Metering getMetering() const noexcept override;
+    void setMeteringWanted (bool wanted) noexcept override;
+
 private:
     void render (juce::AudioBuffer<float>&, bool forceBypass) noexcept;
 
@@ -60,6 +69,9 @@ private:
     juce::AudioParameterBool* bypassParam = nullptr;
 
     Engine engine;
+    int metersShown = 0;                            // editors that have asked for the meter; message thread only
+    std::atomic<bool> meterShown { false };         // whether there are any, for the audio thread
+    std::atomic<juce::uint32> lastRendered { 0 };   // the millisecond counter when audio last ran with the meter shown
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)
 };

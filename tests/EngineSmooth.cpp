@@ -52,6 +52,13 @@ CREME_NOINLINE void operator delete (void* memory, std::size_t) noexcept
     std::free (memory);
 }
 
+// The same counter for the tests in the other files (declared in Measure.h).
+namespace test
+{
+void countAllocations (bool on) noexcept    { countingAllocations = on; }
+int allocationsCounted() noexcept           { return allocationCount; }
+} // namespace test
+
 //==============================================================================
 namespace
 {
@@ -401,6 +408,7 @@ CREME_TEST (smoothAddsNoLatency)
 CREME_TEST (smoothNeverAllocatesWhileProcessing)
 {
     int allocations = 0;
+    allocationCount = 0;    // whatever another test left behind
 
     for (const auto channels : { 1, 2 })
     {

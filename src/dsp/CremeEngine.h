@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Metering.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
 
@@ -25,7 +27,8 @@ struct EngineParams
 
     Threading: prepare() and reset() are called while audio is stopped;
     setParams() and process() are called from the audio thread and never
-    allocate, lock or block.
+    allocate, lock or block. setMeteringEnabled() and getMetering() may be
+    called from any thread at any time.
 */
 class Engine
 {
@@ -50,6 +53,15 @@ public:
 
     /** Constant latency in samples at the prepared sample rate. The design has none. */
     int getLatencySamples() const noexcept;
+
+    /** Turns the measurement behind getMetering() on or off. Any thread (an atomic flag);
+        it takes effect within one control period of process(). While it is off the
+        measurement costs nothing, and on or off it never changes the audio. */
+    void setMeteringEnabled (bool enabled) noexcept;
+
+    /** How the lifted range of the output sits against a pink-noise balance. Any thread,
+        lock-free: the value is written by the audio thread about 1500 times a second. */
+    Metering getMetering() const noexcept;
 
 private:
     struct Impl;

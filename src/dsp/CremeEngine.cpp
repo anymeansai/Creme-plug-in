@@ -1,7 +1,9 @@
 #include "CremeEngine.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -69,6 +71,30 @@
 // back up to 2 dB of what Smooth had just withheld, to every band alike.)
 //
 // There is no look-ahead and no oversampling: the latency is zero.
+//
+// The meter. A side measurement for the interface, run only while it is asked for; it reads
+// the signals above and writes none of them. It listens to y as it would be with the dry
+// signal in (so Delta does not change it), before the bypass crossfade, the mean over the
+// channels, through two detectors:
+//
+//   range   a 4th-order Butterworth high-pass on the low edge, a 4th-order low-pass at the
+//           top of the range (20 kHz, or 0.45 x the sample rate if that is lower) and, as
+//           the band closes, a 4th-order low-pass on the high edge blended in by the same
+//           closure amount that moves the lift from the shelf to the band
+//   body    the wide band-pass around 800 Hz that Smooth uses for the body of the input
+//
+// Once per control period the mean square of each over that period is divided by what a
+// pink spectrum (equal power per octave from 20 Hz to the top of the range) leaves in that
+// detector, and smoothed with a meter-like time constant. The read-out is the ratio of the
+// two in dB: 0 for pink noise whatever the range and the sample rate, positive when the
+// range is brighter than a pink balance with the body, negative when it is darker. What
+// pink leaves in the range detector is integrated numerically from the filters' own
+// responses, and again only while the range is moving. There is a reading while the engine
+// is not bypassed and the body is above about -70 dBFS, from a tenth of a second after it
+// got there; without one the levels are cleared, so the next reading owes nothing to the
+// last. A level that no audio has (a mean square above +40 dBFS, from a host's stray
+// buffer) is thrown away like a NaN, and the meter then waits a tenth of a second for the
+// filters to ring down before it measures again.
 
 namespace creme
 {
@@ -141,6 +167,32 @@ namespace
     constexpr double withholdAttack  = 0.005;     // the withheld amount rises quickly ...
     constexpr double withholdRelease = 0.040;     //   ... and falls more slowly
 
+    // The meter: the lifted range of the output against a pink-noise balance with its body
+    constexpr double meterTopHz        = 20000.0; // with the top open the range ends here,
+    constexpr double meterTopRatio     = 0.45;    //   or at this x the sample rate; no edge is above it
+    constexpr double meterBottomHz     = 20.0;    // a pink spectrum runs from here to the top
+    constexpr int    meterGridSize     = 129;     // the range's share of it: Simpson's rule on this many
+    constexpr double meterGridBottomHz = 250.0;   //   log-spaced points from here (two octaves below
+                                                  //   the lowest low edge, where nothing is left) to the top
+    constexpr int    meterBodyGridSize = 257;     // the body's share: the same from 20 Hz
+    constexpr double meterTime         = 0.300;   // one-pole on both mean squares, like a level meter
+    constexpr double meterGateTime     = 0.050;   // one-pole on the body level that says there is sound
+    constexpr double meterOpenLevel    = 1.0e-7;  // -70 dBFS: above this there is something to measure ...
+    constexpr double meterCloseLevel   = 4.0e-8;  //   ... until it falls below this, -74 dBFS
+    constexpr double meterWarmUp       = 0.100;   // seconds of sound before a reading is given
+    constexpr double meterLimitDb      = 60.0;    // the reading stays within +/- this
+    constexpr double meterMostLevel    = 1.0e4;   // +40 dBFS: a mean square above this is not audio ...
+    constexpr double meterRestTime     = 0.100;   //   ... and after it the meter waits this long for the
+                                                  //   filters, the engine's and its own, to ring down
+    constexpr int    meterLanes        = 16;      // the meter's filters for a pair of channels, left and
+                                                  //   right of each: high-pass 1 and 2, top low-pass 1
+                                                  //   and 2, the body, two spare, high-edge low-pass 1 and 2
+    constexpr int    meterOpenLanes    = 12;      // with the top fully open the last four are not run
+    constexpr int    meterPairStates   = 3 * meterLanes + 2;   // two states and an output for each,
+                                                  //   and the range's top two samples ago
+    constexpr std::uint32_t meterNothing = 0xffffffffu;   // published instead of a reading: not a float
+                                                  //   the meter can produce
+
     constexpr int numSections = 3;
     constexpr int mixIndex    = 4 * numSections;         // g, k, alpha, beta for each section,
     constexpr int gainIndex   = mixIndex + 1;            // then the mix, the output gain,
@@ -157,6 +209,9 @@ namespace
     constexpr int dryIndex    = gainIndex + 1;           // the level of the dry signal
     constexpr int depthIndex  = dryIndex + 1;            // and the depth of Smooth
     constexpr int numCoefs    = depthIndex + 1;
+
+    static_assert (std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
+                   "the meter is read without locks");
 
     inline bool same (double a, double b) noexcept  { return juce::exactlyEqual (a, b); }
     inline bool same (float a, float b) noexcept    { return juce::exactlyEqual (a, b); }
@@ -601,6 +656,10 @@ struct Engine::Impl
 
         auditionState.assign (perChannel * auditionStates, 0.0f);
 
+        prepareMeter();
+        meterState.assign (static_cast<size_t> (meterPairs) * meterPairStates, 0.0f);
+        meterSums.assign (static_cast<size_t> (meterPairs) * 4, 0.0f);
+
         setTargets ({});
         reset();
     }
@@ -646,6 +705,31 @@ struct Engine::Impl
             countdown -= length;
             done += length;
         }
+    }
+
+    void setMeteringEnabled (bool enabled) noexcept
+    {
+        meterWanted.store (enabled, std::memory_order_relaxed);
+
+        // The audio thread clears the meter within a control period. Should it not be
+        // running just now, this keeps an old reading from being shown when the meter is
+        // switched on again.
+        if (! enabled)
+            meterReading.store (meterNothing, std::memory_order_relaxed);
+    }
+
+    Metering getMetering() const noexcept
+    {
+        Metering result;
+        const auto bits = meterReading.load (std::memory_order_relaxed);
+
+        if (bits != meterNothing && meterWanted.load (std::memory_order_relaxed))
+        {
+            std::memcpy (&result.airVersusPinkDb, &bits, sizeof (bits));
+            result.active = true;
+        }
+
+        return result;
     }
 
 private:
@@ -694,6 +778,7 @@ private:
         levelStep = 0.0f;
         clearSmooth();
         clearAudition();
+        clearMeter();
     }
 
     void clearAudition() noexcept
@@ -967,6 +1052,9 @@ private:
             auditionClosed = static_cast<float> (closed.b);
         }
 
+        // The meter: the period that has just ended, and the range filters for the coming one.
+        meterControl();
+
         // Smooth is awake while its depth is not exactly zero, or is on its way up from zero.
         // Asleep, it holds no state: the next time it wakes it starts as a new engine would.
         if (same (current[depthIndex], 0.0f) && ! (ramping && ! same (target[depthIndex], 0.0f)))
@@ -1228,6 +1316,10 @@ private:
             levelGain[j] = levelCurrent;
         }
 
+        // The meter listens to what is about to be written, while the input is still in place.
+        if (metering)
+            meterSegment (io, channels, start, length);
+
         // y = (dry * x + mix * c * air) * gain, then the bypass crossfade.
         const auto fading = ! same (bypassPosition, bypassTarget);
         const auto fullyBypassed = ! fading && bypassPosition >= 1.0;
@@ -1392,6 +1484,377 @@ private:
     }
 
     //==============================================================================
+    // The meter
+
+    /** The meter as it is before it has heard anything, with no reading to show. */
+    void clearMeter() noexcept
+    {
+        std::fill (meterState.begin(), meterState.end(), 0.0f);
+        std::fill (meterSums.begin(), meterSums.end(), 0.0f);
+        meterCount = 0;
+        meterRangeLevel = meterBodyLevel = meterGateLevel = 0.0;
+        meterOpen = false;
+        meterWarm = 0;
+        meterRest = 0;
+        meterReading.store (meterNothing, std::memory_order_relaxed);
+    }
+
+    /** Everything about the meter that depends only on the sample rate: the top of the
+        range, the grid its share of a pink spectrum is integrated on, the body filter and
+        the body's share. */
+    void prepareMeter() noexcept
+    {
+        const auto simpson = [] (int index, int size)
+        {
+            return index == 0 || index == size - 1 ? 1.0 / 3.0 : (index % 2 == 1 ? 4.0 / 3.0 : 2.0 / 3.0);
+        };
+
+        const auto top = std::min (meterTopHz, meterTopRatio * sampleRate);
+        const auto topTan = juce::jlimit (1.0e-4, 1.0e3, std::tan (pi * top / sampleRate));
+
+        meterPairs = (numChannels + 1) / 2;
+
+        for (size_t i = 0; i < meterLanes; ++i)     // a lane with nothing in it stays at rest
+        {
+            meterC1[i] = 1.0f;
+            meterC2[i] = meterG2[i] = meterA[i] = meterB[i] = meterD[i] = 0.0f;
+        }
+
+        // The low-pass at the top of the range. It is there at every sample rate: at 44.1 kHz
+        // too there is room between the top of the range and Nyquist, and a pink spectrum
+        // that runs on up there would read as much as 1.7 dB bright without it.
+        for (size_t i = 4; i < 8; ++i)
+            setMeterLowPass (i, topTan, auditionK[(i - 4) / 2]);
+
+        // The range's share: the weights hold the spacing, Simpson's rule and the fixed
+        // low-pass at the top; the filters on the edges are added when the range is known.
+        {
+            const auto bottom = std::min (meterGridBottomHz, 0.25 * top);
+            const auto spacing = std::log (top / bottom) / (meterGridSize - 1);
+
+            for (int m = 0; m < meterGridSize; ++m)
+            {
+                meterGridTan[m] = std::tan (pi * bottom * std::exp (m * spacing) / sampleRate);
+                const auto x2 = (meterGridTan[m] / topTan) * (meterGridTan[m] / topTan);
+                meterGridWeight[m] = spacing * simpson (m, meterGridSize) / (1.0 + x2 * x2 * x2 * x2);
+            }
+        }
+
+        // The body: Smooth's filter again, with state of the meter's own.
+        {
+            const auto design = designBand (std::min (bodyHz, 0.1 * sampleRate), bodyQ, sampleRate);
+
+            for (size_t i = 8; i < 10; ++i)             // "heard", as Smooth has it: heard1 v1 + heard3 v3
+            {
+                float g;
+                setBandCoefs (design, g, meterC1[i], meterC2[i], meterB[i], meterA[i]);
+                meterG2[i] = 2.0f * g;
+            }
+
+            const auto bottom = std::min (meterBottomHz, 0.25 * top);
+            const auto spacing = std::log (top / bottom) / (meterBodyGridSize - 1);
+            auto sum = 0.0;
+
+            for (int m = 0; m < meterBodyGridSize; ++m)
+                sum += spacing * simpson (m, meterBodyGridSize)
+                       * design.heardPower (std::tan (pi * bottom * std::exp (m * spacing) / sampleRate));
+
+            meterBodyReference = sum > 1.0e-12 && std::isfinite (sum) ? sum : 1.0;
+        }
+
+        meterCoef = 1.0 - std::exp (-ticksEvery / (meterTime * sampleRate));
+        meterGateCoef = 1.0 - std::exp (-ticksEvery / (meterGateTime * sampleRate));
+        meterWarmUpTicks = std::max (1, static_cast<int> (std::ceil (meterWarmUp * sampleRate / ticksEvery)));
+        meterRestTicks = std::max (1, static_cast<int> (std::ceil (meterRestTime * sampleRate / ticksEvery)));
+
+        metering = false;
+        meterRangeKnown = false;
+    }
+
+    /** The range filters for the range as it stands, and what they (with the fixed
+        low-pass at the top) leave of a pink spectrum: on every grid point
+
+            |HP|^2 = x^8 / (1 + x^8)            the high-pass on the low edge, x = f / low
+            L = 1 / D,  |D|^2 = 1 + y^8         the low-pass on the high edge, y = f / high
+            |1 - c + c L|^2 = |(1 - c) D + c|^2 / (1 + y^8)
+
+        with the frequencies warped as the trapezoidal filters warp them, so these are
+        the responses of the filters that run, not of their prototypes. */
+    void designMeter() noexcept
+    {
+        const auto low = std::min (std::exp2 (lowLog2.b), lowMaxHz * rangeScale);
+        const auto high = std::max (std::min (std::exp2 (highLog2.b), highMaxHz * rangeScale), minEdgeRatio * low);
+        const auto top = meterTopRatio * sampleRate;
+        const auto highPassTan = juce::jlimit (1.0e-4, 1.0e3, std::tan (pi * std::min (low, top) / sampleRate));
+        const auto lowPassTan = juce::jlimit (1.0e-4, 1.0e3, std::tan (pi * std::min (high, top) / sampleRate));
+        const auto closedNow = juce::jlimit (0.0, 1.0, closed.b);
+        const auto open = 1.0 - closedNow;
+
+        const auto dampingProduct = static_cast<double> (auditionK[0]) * static_cast<double> (auditionK[1]);
+        const auto dampingSum = static_cast<double> (auditionK[0]) + static_cast<double> (auditionK[1]);
+        const auto highPassScale = 1.0 / highPassTan;
+        const auto lowPassScale = 1.0 / lowPassTan;
+        auto sum = 0.0;
+
+        for (int m = 0; m < meterGridSize; ++m)
+        {
+            const auto x = meterGridTan[m] * highPassScale;
+            const auto x2 = x * x;
+            const auto x8 = (x2 * x2) * (x2 * x2);
+            const auto y = meterGridTan[m] * lowPassScale;
+            const auto y2 = y * y;
+            const auto y8 = (y2 * y2) * (y2 * y2);
+            const auto real = open * ((1.0 - y2) * (1.0 - y2) - dampingProduct * y2) + closedNow;
+            const auto imaginary = open * dampingSum * y * (1.0 - y2);
+            sum += meterGridWeight[m] * x8 * (real * real + imaginary * imaginary) / ((1.0 + x8) * (1.0 + y8));
+        }
+
+        meterRangeReference = sum > 1.0e-12 && std::isfinite (sum) ? sum : 1.0e-12;
+
+        for (size_t i = 0; i < 4; ++i)
+        {
+            // The high-pass on the low edge: its output is v3 - (g + k) v1.
+            const auto k = auditionK[i / 2];
+            const auto g = static_cast<float> (highPassTan);
+            meterC1[i] = 1.0f / (1.0f + g * (g + k));
+            meterC2[i] = g * meterC1[i];
+            meterG2[i] = 2.0f * g;
+            meterA[i] = 1.0f;
+            meterB[i] = -(g + k);
+
+            // The low-pass on the high edge.
+            setMeterLowPass (meterOpenLanes + i, lowPassTan, k);
+        }
+
+        // With the top fully open the low-pass on the high edge is not run, and holds no state.
+        if (same (closedNow, 0.0) && meterClosed > 0.0f)
+            for (size_t pair = 0; pair < static_cast<size_t> (meterPairs); ++pair)
+                for (size_t part = 0; part < 3; ++part)     // its two states and its output
+                    std::fill_n (meterState.begin() + static_cast<std::ptrdiff_t> (pair * meterPairStates + part * meterLanes + meterOpenLanes),
+                                 meterLanes - meterOpenLanes, 0.0f);
+
+        meterClosed = static_cast<float> (closedNow);
+        meterLowLog2 = lowLog2.b;
+        meterHighLog2 = highLog2.b;
+        meterClosedAmount = closed.b;
+        meterRangeKnown = true;
+    }
+
+    /** Once per control period: the detectors' sums over the period that has just ended
+        become levels and a reading, and the range filters follow the range. */
+    void meterControl() noexcept
+    {
+        if (! (meterWanted.load (std::memory_order_relaxed) && bypassTarget < 1.0))
+        {
+            if (metering)
+            {
+                clearMeter();
+                metering = false;
+            }
+
+            return;
+        }
+
+        if (! metering)
+        {
+            clearMeter();
+            metering = true;
+        }
+
+        // The meter's part of the health check. It is kept apart from the engine's: this is
+        // a side measurement, and nothing that happens to it may reach the audio.
+        auto healthy = std::isfinite (meterRangeLevel) && std::isfinite (meterBodyLevel) && std::isfinite (meterGateLevel);
+
+        for (auto& s : meterState)
+        {
+            if (! std::isfinite (s))
+                healthy = false;
+            else if (std::abs (s) < 1.0e-15f)
+                s = 0.0f;
+        }
+
+        // A level that no audio has is thrown away like a NaN. Smoothed with the others, a
+        // burst of huge (but finite) samples would stand in the reading for many seconds
+        // after it: the levels come down by 14 dB a second.
+        const auto mostSum = meterMostLevel * std::max (1, meterCount);
+
+        for (const auto sum : meterSums)
+            healthy = healthy && static_cast<double> (sum) <= mostSum;     // not so for a NaN or an infinity either
+
+        // And then the meter rests: such a burst is still ringing down in the engine's
+        // filters (they have not been cleared: to the engine these were numbers like any
+        // others), on its way through every level between there and the programme.
+        if (! healthy || meterRest > 0)
+        {
+            const auto rest = healthy ? meterRest - 1 : meterRestTicks;
+            clearMeter();
+            meterRest = rest;
+        }
+
+        if (meterCount > 0)
+        {
+            auto rangeSum = 0.0, bodySum = 0.0;
+
+            for (size_t pair = 0; pair < static_cast<size_t> (meterPairs); ++pair)
+            {
+                auto* sums = meterSums.data() + 4 * pair;
+                rangeSum += static_cast<double> (sums[0]) + static_cast<double> (sums[1]);
+                bodySum += static_cast<double> (sums[2]) + static_cast<double> (sums[3]);
+                sums[0] = sums[1] = sums[2] = sums[3] = 0.0f;
+            }
+
+            const auto scale = 1.0 / meterCount;    // channels x samples: the mean over both
+            const auto rangeNow = scale * rangeSum;
+            const auto bodyNow = scale * bodySum;
+            meterCount = 0;
+
+            // Is there anything to measure? The body's level, followed quickly.
+            meterGateLevel += meterGateCoef * (bodyNow - meterGateLevel);
+
+            if (meterGateLevel < 1.0e-30)
+                meterGateLevel = 0.0;
+
+            if (! meterOpen && meterGateLevel > meterOpenLevel)
+            {
+                meterOpen = true;
+                meterRangeLevel = meterBodyLevel = 0.0;
+                meterWarm = 0;
+            }
+            else if (meterOpen && meterGateLevel < meterCloseLevel)
+            {
+                meterOpen = false;
+            }
+
+            // Both levels are taken relative to a pink spectrum before they are smoothed, so
+            // that pink noise still reads 0 dB while the range is being moved. They start
+            // from zero together, and their ratio is right from the first period on.
+            auto reading = meterNothing;
+
+            if (meterOpen)
+            {
+                meterRangeLevel += meterCoef * (rangeNow / meterRangeReference - meterRangeLevel);
+                meterBodyLevel += meterCoef * (bodyNow / meterBodyReference - meterBodyLevel);
+                meterWarm = std::min (meterWarm + 1, meterWarmUpTicks);
+
+                if (meterWarm >= meterWarmUpTicks && meterBodyLevel > 1.0e-30)
+                {
+                    const auto db = static_cast<float> (juce::jlimit (-meterLimitDb, meterLimitDb,
+                                                                      dbPerNeper * std::log ((meterRangeLevel + 1.0e-30) / meterBodyLevel)));
+                    std::memcpy (&reading, &db, sizeof (reading));
+                }
+            }
+
+            meterReading.store (reading, std::memory_order_relaxed);
+        }
+
+        // The filters are designed again only while the range is moving (or is not known yet).
+        if (! (meterRangeKnown && same (lowLog2.b, meterLowLog2) && same (highLog2.b, meterHighLog2)
+               && same (closed.b, meterClosedAmount)))
+            designMeter();
+    }
+
+    /** One low-pass lane of the meter: its output is v2 = s2 + g v1. */
+    void setMeterLowPass (size_t lane, double tangent, float k) noexcept
+    {
+        const auto g = static_cast<float> (tangent);
+        meterC1[lane] = 1.0f / (1.0f + g * (g + k));
+        meterC2[lane] = g * meterC1[lane];
+        meterG2[lane] = 2.0f * g;
+        meterA[lane] = 0.0f;
+        meterB[lane] = g;
+        meterD[lane] = 1.0f;
+    }
+
+    /** The meter's detectors for one segment. Reads the input (still in place), what has
+        been added and the leveller's gain; writes nothing but its own state.
+
+        All the filters of two channels run side by side, one lane each, so that the
+        compiler can turn the loop over the lanes into vector code, four filters at a
+        time. Every lane is the same trapezoidal state-variable filter,
+
+            v3 = in - s2,   v1 = c1 s1 + c2 v3,   s1 <- 2 v1 - s1,   s2 <- s2 + 2 g v1
+
+        and puts out a v3 + b v1 + d s2 (with s2 as it was): the high-pass, the low-pass or
+        the body's "heard", depending on a, b and d.
+
+        Filters in series are a sample apart: each takes what the one before it put out one
+        sample ago. That delays the range by a few samples and changes nothing in what is
+        measured. The high edge's low-pass ends up two samples behind the top's, so it is
+        blended with the top's output of two samples ago.
+    */
+    void meterSegment (float* const* io, int channels, int start, int length) noexcept
+    {
+        const auto perTick = static_cast<size_t> (ticksEvery);
+        const auto count = static_cast<size_t> (length);
+        const auto* mixRamp = coefRamp.data() + static_cast<size_t> (mixIndex) * perTick;
+        const auto* gainRamp = coefRamp.data() + static_cast<size_t> (gainIndex) * perTick;
+        const auto mixNow = current[mixIndex];
+        const auto gainNow = current[gainIndex];
+        const auto closedNow = meterClosed;
+        const size_t lanes = closedNow > 0.0f ? meterLanes : meterOpenLanes;
+
+        for (int first = 0; first < channels; first += 2)
+        {
+            const auto pair = static_cast<size_t> (first / 2);
+            const auto stereo = first + 1 < channels;
+            const auto* xLeft = io[first] + start;
+            const auto* xRight = stereo ? io[first + 1] + start : xLeft;
+            const auto* addedLeft = air.data() + static_cast<size_t> (first) * perTick;
+            const auto* addedRight = stereo ? addedLeft + perTick : addedLeft;
+
+            float s1[meterLanes], s2[meterLanes], out[meterLanes], before[2], sums[4];
+            auto* stored = meterState.data() + pair * meterPairStates;
+            std::memcpy (s1, stored, sizeof (s1));
+            std::memcpy (s2, stored + meterLanes, sizeof (s2));
+            std::memcpy (out, stored + 2 * meterLanes, sizeof (out));
+            std::memcpy (before, stored + 3 * meterLanes, sizeof (before));
+            std::memcpy (sums, meterSums.data() + 4 * pair, sizeof (sums));
+
+            for (size_t j = 0; j < count; ++j)
+            {
+                // The output as it is without Delta, before the bypass crossfade.
+                const auto mixed = ramping ? mixRamp[j] * levelGain[j] : mixNow * levelGain[j];
+                const auto gain = ramping ? gainRamp[j] : gainNow;
+                const auto left = (mixed * addedLeft[j] + xLeft[j]) * gain;
+                const auto right = stereo ? (mixed * addedRight[j] + xRight[j]) * gain : 0.0f;
+
+                // Every filter's input: the signal, or what the filter before it has just put out.
+                const float in[meterLanes] = { left, right, out[0], out[1],         // high-pass 1, 2
+                                               out[2], out[3], out[4], out[5],      // top low-pass 1, 2
+                                               left, right, 0.0f, 0.0f,             // body, spare
+                                               out[6], out[7], out[12], out[13] };  // high-edge low-pass 1, 2
+                const auto topLeft = before[0], topRight = before[1];   // the top, two samples ago
+                before[0] = out[6];
+                before[1] = out[7];
+
+                for (size_t i = 0; i < lanes; ++i)
+                {
+                    const auto v3 = in[i] - s2[i];
+                    const auto v1 = meterC1[i] * s1[i] + meterC2[i] * v3;
+                    out[i] = meterA[i] * v3 + meterB[i] * v1 + meterD[i] * s2[i];
+                    s1[i] = 2.0f * v1 - s1[i];
+                    s2[i] = s2[i] + meterG2[i] * v1;
+                }
+
+                const auto rangeLeft = topLeft + closedNow * (out[14] - topLeft);
+                const auto rangeRight = topRight + closedNow * (out[15] - topRight);
+                sums[0] += rangeLeft * rangeLeft;
+                sums[1] += rangeRight * rangeRight;
+                sums[2] += out[8] * out[8];
+                sums[3] += out[9] * out[9];
+            }
+
+            std::memcpy (stored, s1, sizeof (s1));
+            std::memcpy (stored + meterLanes, s2, sizeof (s2));
+            std::memcpy (stored + 2 * meterLanes, out, sizeof (out));
+            std::memcpy (stored + 3 * meterLanes, before, sizeof (before));
+            std::memcpy (meterSums.data() + 4 * pair, sums, sizeof (sums));
+        }
+
+        meterCount += channels * length;
+    }
+
+    //==============================================================================
     double sampleRate = 48000.0, rangeScale = 1.0;
     int numChannels = 2, ticksEvery = 32, countdown = 0;
 
@@ -1441,6 +1904,34 @@ private:
     double bandLevel[numBands] = {}, withheld[numBands] = {};
     double bodyLevel = 0.0, body = 0.0;
     bool smoothAwake = false;
+
+    // The meter: what other threads see ...
+    std::atomic<bool> meterWanted { false };
+    std::atomic<std::uint32_t> meterReading { meterNothing };
+
+    // ... what depends on the sample rate only ...
+    static_assert (meterLanes == 16 && meterOpenLanes == 12, "meterSegment knows which filter is in which lane");
+    int meterPairs = 1;
+    double meterGridTan[meterGridSize] = {}, meterGridWeight[meterGridSize] = {};
+    double meterBodyReference = 1.0;
+    double meterCoef = 0.0, meterGateCoef = 0.0;
+    int meterWarmUpTicks = 1, meterRestTicks = 1;
+
+    // ... what depends on the range (and the range it was worked out for) ...
+    // (per lane: 1 / (1 + g (g + k)), g times that, 2 g, and the output's shares of v3, v1
+    // and s2; the lanes of the top's low-pass and of the body depend on the sample rate only)
+    float meterC1[meterLanes] = {}, meterC2[meterLanes] = {}, meterG2[meterLanes] = {};
+    float meterA[meterLanes] = {}, meterB[meterLanes] = {}, meterD[meterLanes] = {};
+    float meterClosed = 0.0f;
+    double meterRangeReference = 1.0;
+    double meterLowLog2 = 0.0, meterHighLog2 = 0.0, meterClosedAmount = 0.0;
+    bool meterRangeKnown = false;
+
+    // ... and the detectors' state, which only the audio thread touches
+    std::vector<float> meterState, meterSums;
+    int meterCount = 0, meterWarm = 0, meterRest = 0;
+    double meterRangeLevel = 0.0, meterBodyLevel = 0.0, meterGateLevel = 0.0;
+    bool metering = false, meterOpen = false;
 };
 
 //==============================================================================
@@ -1474,6 +1965,16 @@ void Engine::process (juce::AudioBuffer<float>& buffer) noexcept
 int Engine::getLatencySamples() const noexcept
 {
     return 0;
+}
+
+void Engine::setMeteringEnabled (bool enabled) noexcept
+{
+    impl->setMeteringEnabled (enabled);
+}
+
+Metering Engine::getMetering() const noexcept
+{
+    return impl->getMetering();
 }
 
 } // namespace creme

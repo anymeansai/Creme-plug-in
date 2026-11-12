@@ -236,4 +236,9 @@ inline double loudestOtherBinDb (const std::vector<double>& spectrum, double sam
     return loudest;
 }
 
+/** The allocation counter (in EngineSmooth.cpp, with the operator new that feeds it):
+    allocations are counted while it is switched on. */
+void countAllocations (bool on) noexcept;
+int allocationsCounted() noexcept;
+
 } // namespace test

@@ -12,6 +12,10 @@ namespace
     const juce::Identifier stateType { "CremeState" };
     constexpr const char* stateVersionAttribute = "stateVersion";
     constexpr int stateVersion = 1;
+
+    // The meter's reading is not shown once audio has not run for this long (milliseconds):
+    // longer than any block lasts, shorter than it takes to wonder why the indicator is lit.
+    constexpr juce::int32 meterStaleAfter = 500;
 }
 
 Processor::Processor()
@@ -61,6 +65,10 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass) noex
 {
     juce::ScopedNoDenormals noDenormals;
 
+    // While the meter is shown, note that audio is running (see getMetering).
+    if (meterShown.load (std::memory_order_relaxed))
+        lastRendered.store (juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+
     for (auto channel = getTotalNumInputChannels(); channel < getTotalNumOutputChannels(); ++channel)
         buffer.clear (channel, 0, buffer.getNumSamples());
 
@@ -90,6 +98,36 @@ void Processor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::Mi
 {
     // Keeps the dry signal aligned with the reported latency and the engine's state warm.
     render (buffer, true);
+}
+
+Metering Processor::getMetering() const noexcept
+{
+    auto metering = engine.getMetering();
+
+    // The engine's reading is as old as the last block. A host that stops running the
+    // plug-in without resetting it (the transport stopped, the track muted) would leave
+    // the last one standing for as long as it likes; nothing is being measured then, so
+    // nothing is shown. (The difference is taken as a signed number: the audio thread may
+    // have noted a time later than the one read here.)
+    if (metering.active)
+    {
+        const auto since = static_cast<juce::int32> (juce::Time::getMillisecondCounter()
+                                                     - lastRendered.load (std::memory_order_relaxed));
+
+        if (since > meterStaleAfter)
+            metering = {};
+    }
+
+    return metering;
+}
+
+void Processor::setMeteringWanted (bool wanted) noexcept
+{
+    // Each editor asks once and gives up once; one call too many must not leave the
+    // count below zero, where the next editor's request would be lost.
+    metersShown = juce::jmax (0, metersShown + (wanted ? 1 : -1));
+    meterShown.store (metersShown > 0, std::memory_order_relaxed);
+    engine.setMeteringEnabled (metersShown > 0);
 }
 
 juce::AudioProcessorEditor* Processor::createEditor()
