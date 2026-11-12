@@ -16,6 +16,19 @@ A high-frequency "air" enhancer plug-in (VST3). One big knob adds open, smooth t
 
 Knobs: drag to turn, hold Shift for fine adjustment, double-click to reset, double-click the value to type one.
 
+## How to use
+
+1. **Place it late.** Put Crème after compression and de-essing, on a vocal, an instrument bus or the mix bus.
+2. **Start at zero.** Turn Crème up from 0 % until the top opens up, then back it off a little. As a guide: 15–35 % on a full mix, 30–60 % on a vocal or a dull instrument. Above 70 % is an effect.
+3. **Choose where the air starts** with the low Range handle (high handle at 20 kHz, the open top):
+   - **10–12 kHz and up:** pure air and sheen. The safest setting; hard to make harsh.
+   - **6–8 kHz:** air plus clarity and presence. The default.
+   - **3–5 kHz:** adds bite and forwardness. Use small amounts; this is where harshness lives.
+4. **Or lift a band.** Pull the high handle down to lift only between the handles, for presence without extra hiss on top (for example 3–8 kHz).
+5. **Check with Delta.** Press the triangle to hear only what Crème adds. If you hear spitty "s" sounds or cymbal fizz in there, move the low handle up or turn Crème down.
+6. **Match the level.** Brighter always sounds better when it is also louder. Pull Output down until switching Active off and on keeps the same loudness, then judge.
+7. **Blend with Mix** if you want to set the tone first and dial the amount in afterwards.
+
 ## How it works
 
 Crème only ever adds to the dry signal: it works out the "air" that a smooth shelf (or band) would add and mixes that in, so at 0 % the output is the input, bit for bit.
