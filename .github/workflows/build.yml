@@ -26,16 +26,18 @@ jobs:
             cmake_args: '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
             pluginval_zip: pluginval_macOS.zip
             pluginval_bin: pluginval.app/Contents/MacOS/pluginval
-          - name: Windows
-            os: windows-2022
-            cmake_args: ''
-            pluginval_zip: pluginval_Windows.zip
-            pluginval_bin: pluginval.exe
-          - name: Linux
-            os: ubuntu-22.04
-            cmake_args: ''
-            pluginval_zip: pluginval_Linux.zip
-            pluginval_bin: pluginval
+          # Windows and Linux are switched off until the macOS version is right.
+          # Uncomment these two entries to build them again; everything else is ready.
+          # - name: Windows
+          #   os: windows-2022
+          #   cmake_args: ''
+          #   pluginval_zip: pluginval_Windows.zip
+          #   pluginval_bin: pluginval.exe
+          # - name: Linux
+          #   os: ubuntu-22.04
+          #   cmake_args: ''
+          #   pluginval_zip: pluginval_Linux.zip
+          #   pluginval_bin: pluginval
 
     steps:
       - uses: actions/checkout@v4
@@ -207,7 +209,7 @@ jobs:
 
           **macOS:** download \`Creme-$version-macOS.pkg\` and open it. It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**. It installs into \`/Library/Audio/Plug-Ins/VST3\`.
 
-          **Windows / Linux / manual macOS install:** download the matching \`Creme-VST3-*.zip\`, unzip it and copy \`Creme.vst3\` into your VST3 folder (see the README).
+          **Manual install:** download \`Creme-VST3-macOS.zip\`, unzip it and copy \`Creme.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\`. Windows and Linux builds are paused until the macOS version is finished.
 
           Then rescan plug-ins in your DAW.
           EOF
@@ -217,6 +219,15 @@ jobs:
           # the tag), and only a missing one is created from scratch.
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" dist/* --clobber
+
+            # Files left over from a build that made more than this one does are out of
+            # date: take them off.
+            for asset in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
+              if [ ! -e "dist/$asset" ]; then
+                gh release delete-asset "$tag" "$asset" --yes
+              fi
+            done
+
             gh release edit "$tag" --title "Crème $version" --notes-file notes.md --latest
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
               || echo "::warning::Could not move tag $tag to $GITHUB_SHA; the release assets are up to date."
