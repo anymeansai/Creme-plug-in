@@ -13,94 +13,23 @@ namespace
     constexpr float gearSize = 16.0f;
     constexpr float deltaSize = 16.0f;      // the triangle, as large as the gear
     constexpr float deltaDiscSize = 22.0f;  // the lit disc behind it when Delta is on
-    constexpr int glideMilliseconds = 130;
 
     const char* const activeText = "ACTIVE";
 }
 
 //==============================================================================
 ActiveSwitch::ActiveSwitch (Skin& skinToUse, juce::AudioProcessorValueTreeState& state)
-    : juce::Button ("Active"), skin (skinToUse)
+    : ParameterSwitch ("Active", skinToUse, state, params::id::bypass, true)
 {
     setTitle ("Active");
     setHelpText ("Turns the effect on or off.");
     setTooltip (getHelpText());     // what a screen reader is given as a button's description
-    setToggleable (true);
-    setClickingTogglesState (true);
-    setToggleState (true, juce::dontSendNotification);
-    setWantsKeyboardFocus (true);
-
-    if (auto* bypass = state.getParameter (params::id::bypass))
-    {
-        attachment = std::make_unique<juce::ParameterAttachment> (*bypass,
-                                                                  [this] (float bypassed)
-                                                                  {
-                                                                      const auto active = bypassed < 0.5f;
-                                                                      setToggleState (active, juce::dontSendNotification);
-                                                                      moveTo (active);
-                                                                  },
-                                                                  state.undoManager);
-        attachment->sendInitialUpdate();
-    }
-    else
-    {
-        jassertfalse;
-    }
-
-    // The button has already flipped its own state by the time this runs.
-    onClick = [this]
-    {
-        if (attachment != nullptr)
-            attachment->setValueAsCompleteGesture (getToggleState() ? 0.0f : 1.0f);
-    };
 }
 
-ActiveSwitch::~ActiveSwitch()
+void ActiveSwitch::thumbMoved()
 {
-    stopTimer();
-}
-
-void ActiveSwitch::moveTo (bool active)
-{
-    const auto target = active ? 1.0f : 0.0f;
-
-    // Nobody is watching an editor that is not on screen: go straight there.
-    if (! isShowing())
-    {
-        stopTimer();
-        glideTo = target;
-        setPosition (target);
-        return;
-    }
-
-    if (std::abs (target - glideTo) < 0.5f && (isTimerRunning() || std::abs (position - target) < 1.0e-3f))
-        return;     // already there, or on the way
-
-    glideFrom = position;
-    glideTo = target;
-    glideStart = juce::Time::getMillisecondCounter();
-    startTimerHz (60);
-}
-
-void ActiveSwitch::timerCallback()
-{
-    const auto elapsed = static_cast<float> (juce::Time::getMillisecondCounter() - glideStart);
-    const auto t = juce::jlimit (0.0f, 1.0f, elapsed / static_cast<float> (glideMilliseconds));
-    const auto eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);     // ease out
-
-    if (t >= 1.0f)
-        stopTimer();
-
-    setPosition (glideFrom + (glideTo - glideFrom) * eased);
-}
-
-void ActiveSwitch::setPosition (float newPosition)
-{
-    position = juce::jlimit (0.0f, 1.0f, newPosition);
-    repaint();
-
     if (onActiveAmountChanged != nullptr)
-        onActiveAmountChanged (position);
+        onActiveAmountChanged (getThumbPosition());
 }
 
 int ActiveSwitch::getIdealWidth() const
@@ -118,19 +47,7 @@ void ActiveSwitch::paintButton (juce::Graphics& g, bool, bool)
     skin.drawText (g, TextRole::switchLabel, activeText, switchArea.getX() - labelGap, bounds.getCentreY(),
                    juce::Justification::right, skin.getTheme().soft);
 
-    skin.drawSwitch (g, switchArea, position, focusFromKeyboard && hasKeyboardFocus (false));
-}
-
-void ActiveSwitch::focusGained (FocusChangeType cause)
-{
-    focusFromKeyboard = cause != focusChangedByMouseClick;
-    juce::Button::focusGained (cause);
-}
-
-void ActiveSwitch::focusLost (FocusChangeType cause)
-{
-    focusFromKeyboard = false;
-    juce::Button::focusLost (cause);
+    drawSwitch (g, switchArea);
 }
 
 //==============================================================================

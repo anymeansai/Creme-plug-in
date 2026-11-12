@@ -25,11 +25,13 @@ Processor::Processor()
     highFreqValue = state.getRawParameterValue (params::id::highFreq);
     mixValue      = state.getRawParameterValue (params::id::mix);
     outputValue   = state.getRawParameterValue (params::id::output);
+    smoothValue   = state.getRawParameterValue (params::id::smooth);
     deltaValue    = state.getRawParameterValue (params::id::delta);
     bypassParam   = dynamic_cast<juce::AudioParameterBool*> (state.getParameter (params::id::bypass));
 
     jassert (cremeValue != nullptr && lowFreqValue != nullptr && highFreqValue != nullptr
-             && mixValue != nullptr && outputValue != nullptr && deltaValue != nullptr && bypassParam != nullptr);
+             && mixValue != nullptr && outputValue != nullptr && smoothValue != nullptr && deltaValue != nullptr
+             && bypassParam != nullptr);
 }
 
 Processor::~Processor() = default;
@@ -71,6 +73,7 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass) noex
     p.highHz   = range.highHz;
     p.mix      = mixValue->load (std::memory_order_relaxed) / params::mixMax;
     p.outputDb = outputValue->load (std::memory_order_relaxed);
+    p.smooth   = smoothValue->load (std::memory_order_relaxed) >= 0.5f;
     p.delta    = deltaValue->load (std::memory_order_relaxed) >= 0.5f;
     p.bypassed = forceBypass || bypassParam->get();
 
@@ -115,6 +118,14 @@ void Processor::setStateInformation (const void* data, int sizeInBytes)
         for (auto* child : xml->getChildIterator())
             if (child->hasAttribute ("value") && ! std::isfinite (child->getDoubleAttribute ("value")))
                 child->removeAttribute ("value");
+
+        // A state saved before a parameter existed does not mention it, and a parameter that
+        // is not mentioned would stay wherever it happens to be. Give it an entry without a
+        // value, so that it loads at its default as well.
+        for (auto* parameter : getParameters())
+            if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
+                if (xml->getChildByAttribute ("id", withId->paramID) == nullptr)
+                    xml->createNewChildElement ("PARAM")->setAttribute ("id", withId->paramID);
 
         state.replaceState (juce::ValueTree::fromXml (*xml));
     }

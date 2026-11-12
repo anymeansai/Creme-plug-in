@@ -16,6 +16,7 @@ struct EngineParams
     float highHz   = 20000.0f;  // upper edge; at or above 20 kHz the top is open
     float mix      = 1.0f;      // dry/wet, 0..1
     float outputDb = 0.0f;      // output trim
+    bool  smooth   = false;     // hold the lift back where the sound is already harsh
     bool  delta    = false;     // output only what is added, without the dry signal
     bool  bypassed = false;     // click-free, latency-compensated bypass; wins over delta
 };

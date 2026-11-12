@@ -122,6 +122,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                                              .withStringFromValueFunction (decibelText)
                                              .withValueFromStringFunction (decibelValue)));
 
+    layout.add (std::make_unique<juce::AudioParameterBool> (pid (id::smooth), "Smooth", false));
     layout.add (std::make_unique<juce::AudioParameterBool> (pid (id::delta), "Delta", false));
     layout.add (std::make_unique<juce::AudioParameterBool> (pid (id::bypass), "Bypass", false));
 

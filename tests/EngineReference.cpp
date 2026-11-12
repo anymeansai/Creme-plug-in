@@ -28,6 +28,7 @@ creme::EngineParams paramsFrom (const juce::var& v)
     p.highHz   = static_cast<float> (static_cast<double> (v["highHz"]));
     p.mix      = v.hasProperty ("mix") ? static_cast<float> (static_cast<double> (v["mix"])) : 1.0f;
     p.outputDb = v.hasProperty ("outputDb") ? static_cast<float> (static_cast<double> (v["outputDb"])) : 0.0f;
+    p.smooth   = v.hasProperty ("smooth") && static_cast<bool> (v["smooth"]);
     p.delta    = v.hasProperty ("delta") && static_cast<bool> (v["delta"]);
     p.bypassed = v.hasProperty ("bypass") && static_cast<bool> (v["bypass"]);
     return p;
@@ -136,7 +137,18 @@ CREME_TEST (waveformMatchesTheReference)
             engine.setParams (first);
             engine.reset();
 
-            auto buffer = test::toBuffer (noise (numSamples, static_cast<double> (c["noiseAmplitude"])), channels);
+            auto input = noise (numSamples, static_cast<double> (c["noiseAmplitude"]));
+
+            if (c.hasProperty ("toneHz"))   // a narrow component sticking out of the noise, for Smooth to find
+            {
+                const auto tone = test::sine (static_cast<double> (c["toneHz"]), static_cast<double> (c["toneAmplitude"]),
+                                              sampleRate, numSamples);
+
+                for (size_t i = 0; i < input.size(); ++i)
+                    input[i] += tone[i];
+            }
+
+            auto buffer = test::toBuffer (input, channels);
 
             for (int position = 0; position < numSamples; position += blockSize)
             {

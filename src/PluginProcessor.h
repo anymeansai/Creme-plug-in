@@ -55,6 +55,7 @@ private:
     std::atomic<float>* highFreqValue = nullptr;
     std::atomic<float>* mixValue      = nullptr;
     std::atomic<float>* outputValue   = nullptr;
+    std::atomic<float>* smoothValue   = nullptr;
     std::atomic<float>* deltaValue    = nullptr;
     juce::AudioParameterBool* bypassParam = nullptr;
 

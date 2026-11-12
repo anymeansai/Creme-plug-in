@@ -507,7 +507,7 @@ void Skin::drawThumb (juce::Graphics& g, juce::Point<float> centre, bool emphasi
 void Skin::drawSwitch (juce::Graphics& g, juce::Rectangle<float> area, float position, bool showFocus) const
 {
     const auto on = juce::jlimit (0.0f, 1.0f, position);
-    const auto inset = 2.0f;
+    const auto inset = area.getHeight() / 9.0f;     // 2 around the thumb of the header's switch
     const auto thumb = area.getHeight() - inset * 2.0f;
 
     g.setColour (theme.track.interpolatedWith (theme.accent, on));

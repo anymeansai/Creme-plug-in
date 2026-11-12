@@ -6,8 +6,10 @@
 #include "Parameters.h"
 #include "Preferences.h"
 #include "RangeSlider.h"
+#include "Switch.h"
 
 #include <cmath>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 
@@ -108,7 +110,9 @@ namespace
     }
 
     //==============================================================================
-    /** The knobs and the range slider: the part of the window that dims when bypassed. */
+    /** The knobs, the range slider and the Smooth switch: the part of the window that dims
+        when bypassed.
+    */
     class Controls final : public juce::Component
     {
     public:
@@ -116,7 +120,8 @@ namespace
             : cremeKnob (ui::KnobSize::large, juce::String::fromUTF8 ("CR\xc3\x88ME")),
               mixKnob (ui::KnobSize::small, "MIX"),
               outputKnob (ui::KnobSize::small, "OUTPUT"),
-              range (skin, state)
+              range (skin, state),
+              smoothSwitch (skin, state)
         {
             setInterceptsMouseClicks (false, true);
 
@@ -125,6 +130,7 @@ namespace
             mixKnob.setComponentID ("mix");
             outputKnob.setComponentID ("output");
             range.setComponentID ("range");
+            smoothSwitch.setComponentID ("smooth");
 
             cremeKnob.setTitle (juce::String::fromUTF8 ("Cr\xc3\xa8me"));
             cremeKnob.setHelpText ("How much air is added.");
@@ -136,7 +142,14 @@ namespace
             addAndMakeVisible (cremeKnob);
             addAndMakeVisible (range);
             addAndMakeVisible (mixKnob);
+            addAndMakeVisible (smoothSwitch);
             addAndMakeVisible (outputKnob);
+
+            // Tab goes down the window, then along the bottom row from left to right.
+            auto focusOrder = 0;
+
+            for (auto* control : std::initializer_list<juce::Component*> { &cremeKnob, &range, &mixKnob, &smoothSwitch, &outputKnob })
+                control->setExplicitFocusOrder (++focusOrder);
 
             cremeAttachment  = std::make_unique<SliderAttachment> (state, params::id::creme, cremeKnob);
             mixAttachment    = std::make_unique<SliderAttachment> (state, params::id::mix, mixKnob);
@@ -171,10 +184,15 @@ namespace
 
             mixKnob.setRingCentre ({ centreX - layout::smallKnobSpacing / 2, layout::smallKnobCentreY + offsetY });
             outputKnob.setRingCentre ({ centreX + layout::smallKnobSpacing / 2, layout::smallKnobCentreY + offsetY });
+
+            // Halfway between the two, on the line through their centres, with its caption in line with theirs.
+            smoothSwitch.setSwitchCentre ({ centreX, layout::smallKnobCentreY + offsetY },
+                                          mixKnob.getY() + juce::roundToInt (mixKnob.getCaptionCentreY()));
         }
 
         ui::KnobSlider cremeKnob, mixKnob, outputKnob;
         ui::RangeSlider range;
+        ui::SmoothSwitch smoothSwitch;
 
     private:
         using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;

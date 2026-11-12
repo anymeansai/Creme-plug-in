@@ -10,7 +10,8 @@ Self-contained reference implementation (numpy + scipy only).
     x       float array, shape (channels, samples)   (a 1-D array is treated as mono)
     sr      sample rate in Hz (44.1 k .. 192 k)
     params  dict:  creme (0..1), lowHz, highHz, mix (0..1), outputDb
-            optional: bypass (bool), delta (bool: output only what is added, without the dry signal)
+            optional: bypass (bool), delta (bool: output only what is added, without the dry signal),
+                      smooth (bool: hold the lift back where the sound is already harsh)
 
 LATENCY: 0 samples at every sample rate (LATENCY_SAMPLES).  The dry path needs no delay.
 
@@ -23,7 +24,13 @@ The chain (zero latency, minimum phase, everything in parallel with the dry sign
     c     = leveller(air)               slow, channel-linked, feed-forward soft 2:1 "air leveller"
                                         acting on the ADDED signal only (c = 1 below its knee,
                                         0.5 <= c <= 1 always)
-    y     = (dry * x + mix * c * air) * outGain
+    air_s = air - depth * sum_k w_k * BP_k(air)
+                                        "Smooth": a bank of band-passes on the added signal; each
+                                        band's share is withheld by w_k (0..1) where the input is
+                                        harsh at that moment (see SMOOTH below).  depth = 1 with
+                                        Smooth on, 0 with it off (smoothed like mix); at depth = 0
+                                        the bank is not run and air_s is air, bit for bit
+    y     = (dry * x + mix * c * air_s) * outGain
                                         dry = 1 normally, 0 in Delta mode (only the added signal is
                                         heard); smoothed like mix and outGain, so Delta switches
                                         without a click.  With dry = 1 this is (x + mix*c*air)*outGain
@@ -41,12 +48,58 @@ towards the impulse-invariant pole positions, then factored in closed form strai
 trapezoidal state-variable (TPT-SVF) coefficients.  The SVF stays well behaved when its
 coefficients are modulated; all coefficients are interpolated per sample between control ticks.
 
+SMOOTH.  A bank of twelve band-passes on the added signal, a third of an octave apart and about
+half an octave wide (Q = 3): ten from 2 kHz to 16 kHz that can withhold, and a "listener" at each
+end (1.6 kHz and 19.8 kHz) that is only ever a neighbour.  A band centred above 0.45 x the sample
+rate is switched off.  Each band is ONE TPT-SVF with two outputs (see BandPass):
+
+    held    k * bandpass: unity gain and zero phase on the band's centre at every sample rate,
+            so 1 - w * held is the classic minimum-phase cut, exact on the centre
+    heard   beta * bandpass + alpha * highpass, fitted so that its magnitude follows the analog
+            band-pass: what the detector listens to
+
+Once per control tick (SmoothControl.tick):
+
+    level_k       = mean square of heard_k over the tick and over the channels (so the stage is
+                    channel-linked), divided by what the lift as it stands does to a pink
+                    spectrum in that band (SmoothDesign.lift): a band level of the INPUT, the
+                    same number for a pink input whatever the amount and the range; smoothed
+                    (one pole, 20 ms).  The body is the same for a wide band-pass around 800 Hz
+                    on x; it follows its level up at once and falls slowly (1.5 s).
+    prominence_k  = level_k over the mean (in dB) of the levels two bands below and two above:
+                    a piercing peak or resonance, whatever the spectral tilt
+    brightness_k  = level_k over the body, 0 dB for a pink spectrum: the whole top already loud
+    wanted_k      = most_k * (1 - (1 - knee(prominence_k, 1.2, 3.3 dB))
+                                 * (1 - 0.75 * knee(brightness_k, 2, 12 dB)))
+                    most_k is 0.95, less where the added signal is out of phase with the dry one
+                    (around the edges of the range): there a deep cut in what is added would push
+                    the output below the dry signal next to the band
+    depth_k       = wanted_k, smoothed: up in 5 ms, down in 40 ms
+    w_k           = depth_k^2 / sum_j overlap_kj depth_j     neighbouring bands overlap; this keeps
+                    what is withheld on each centre at depth_k for one band alone, for equal
+                    neighbours and for all bands alike
+
+Every level has a small floor added before it is compared with another (SM_FLOOR), so silence
+and what is next to it read 0 dB on both counts and nothing is withheld.  Both measures are
+ratios: scaling the input changes nothing.  w_k is interpolated per sample between ticks, and
+
+    air_s = air - depth * sum_k w_k * held_k(air)
+
+The leveller listens to air, not to air_s (SM_LEVELLER_HEARS_SMOOTHED = False).  Measured on pink
+noise with a harsh band at 4.5 kHz, -40 to 0 dBFS: listening to air, the leveller's gain is the
+same with Smooth on and off at every level and what Smooth withholds does not change with the
+level (0.01 dB); listening to air_s, the leveller hands back up to 2.1 dB of what Smooth had just
+withheld, to every band alike (the lift an octave and more from the harsh band rises by up to
+1.8 dB), and what is withheld changes by 2 dB with the level.
+
 Two code paths produce the same result:
   * Engine.process_block()  -- the real-time algorithm, sample by sample, with parameter
                                smoothing and per-sample coefficient interpolation
   * process()               -- uses the Engine for anything time-varying (or engine_path=True),
                                and an equivalent vectorised path (scipy lfilter) when all
-                               parameters are static (agreement ~1e-13, see measure.py)
+                               parameters are static (agreement ~1e-13, see measure.py), Smooth
+                               included when it is on from the start: its detector runs tick by
+                               tick on vectorised band signals (_smooth_static)
 
 creme_kernel.cpp next to this file is the same algorithm in C++17 / float32 (no JUCE), used for
 the CPU figures and cross-checked against this prototype in measure.py (T14).
@@ -84,6 +137,46 @@ LEV_SLOPE     = 0.5         # dB of gain reduction per dB over threshold (2:1)
 LEV_MAX_DB    = 6.0         # gain reduction saturates smoothly at this value
 LEV_ATT_TAU   = 0.002       # attack of the gain-reduction smoother (s)
 LEV_REL_TAU   = 0.120       # release (s)
+
+# Smooth: withholds the lift where the input is harsh (acts on the added signal only)
+SM_BANDS      = 12          # band-pass filters on the added signal: ten that can withhold, a third
+SM_FIRST_HZ   = 2000.0      #   of an octave apart from here to 16 kHz, and one listener at each end
+SM_TOP_HZ     = 19800.0     #   (a third of an octave below the first; here above the last), which
+                            #   are only ever neighbours: they never withhold
+SM_Q          = 3.0         # about half an octave wide: two neighbours together are as deep between
+                            #   their centres as one band is on its centre
+BAND_MATCH      = 2.0 ** (-0.5)         # a band equals its analog prototype on its centre and here
+                                        #   (as a ratio to the centre: half an octave below it)
+BAND_FIT_POINTS = 24        # fitting the detector's output to the analog magnitude: log-spaced frequencies ...
+BAND_FIT_BELOW  = 8.0       #   ... from this far below the centre (as a ratio) ...
+BAND_FIT_ABOVE  = 4.0       #   ... to this far above it, or 0.9 x Nyquist
+SM_TOP_RATIO  = 0.45        # a band centred above this fraction of the sample rate is switched off
+SM_REACH      = 2           # the local envelope of a band: the bands this many places below and above
+                            #   (the listener next to it, for the first and the last)
+SM_GRID_TOP   = 20000.0     # the lift is sampled on a grid from here downwards ...
+SM_GRID_STEP  = 6           #   ... this many points per octave ...
+SM_GRID_SIZE  = 36          #   ... down to 350 Hz
+SM_BODY_HZ    = 800.0       # the "body" of the input: a wide band-pass on x
+SM_BODY_Q     = 0.5
+SM_BODY_GRID  = 61          # its own reference grid, 20 kHz down to 20 Hz
+SM_DET_TAU    = 0.020       # one-pole on each band's mean square, and on the body filter's (s)
+SM_BODY_REL   = 1.5         # the body follows that level up at once and falls slowly: it is the
+                            #   recent level of the programme (s)
+SM_FLOOR      = 4.0e-9      # noise-floor guard, added to every level before it is compared with another:
+                            #   -84 dB re a full-scale square wave, about where a pink input of -75 dBFS sits
+DB_PER_NEPER  = 10.0 / math.log(10.0)     # levels are powers: dB = DB_PER_NEPER * ln(power)
+SM_PROM_LO    = 1.2         # prominence (dB over the local envelope) where withholding starts ...
+SM_PROM_HI    = 3.3         #   ... and where it is complete
+SM_BRIGHT_LO  = 2.0         # brightness (dB over a pink spectrum with the same body) where it starts ...
+SM_BRIGHT_HI  = 12.0        #   ... and where it reaches SM_BRIGHT_MAX
+SM_BRIGHT_MAX = 0.75        # brightness alone withholds at most this fraction of SM_MAX
+SM_MAX        = 0.95        # the largest fraction of the lift that is ever withheld; less where the
+                            #   added signal is out of phase with the dry one (see SmoothDesign.lift)
+SM_PHASE_MARGIN = 1.5       # safety factor on the out-of-phase part when that limit is worked out
+SM_ATT_TAU    = 0.005       # the withheld amount rises quickly ... (s)
+SM_REL_TAU    = 0.040       #   ... and falls more slowly (s)
+SM_LEVELLER_HEARS_SMOOTHED = False   # the leveller's detector listens to air, not to air_s (see SMOOTH
+                                     #   above; True is only there to measure the alternative)
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -294,6 +387,277 @@ def leveller_static(level_db):
     return LEV_MAX_DB * math.tanh(LEV_SLOPE * f / LEV_MAX_DB)
 
 
+# ----------------------------------------------------------------------------- smooth pieces
+def _knee(value, low, high):
+    """0 below low, 1 above high, a smooth step in between."""
+    t = (value - low) / (high - low)
+    t = min(max(t, 0.0), 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _most_withheld(size, real, imag):
+    """The largest w for which 1 + a (1 - w / (1 + ju)) never falls below 1 in magnitude,
+    for a = real + j imag of magnitude size.  See SmoothDesign.lift."""
+    if size <= 0.0:
+        return 0.0
+    c = real / size
+    s2 = (SM_PHASE_MARGIN * imag / size) ** 2
+    lead = 2.0 * c + size
+    if lead <= 0.0:
+        return 0.0
+    qa = lead * size - s2
+    qb = 2.0 * c * lead + 2.0 * s2
+    if abs(qa) > 1.0e-9 * qb:
+        disc = qb * qb + 4.0 * qa * s2
+        if disc < 0.0:
+            return 0.0
+        v = (-qb + math.sqrt(disc)) / (2.0 * qa)
+    else:
+        v = s2 / qb if qb > 0.0 else 1.0
+    return min(max(1.0 - v, 0.0), 1.0)
+
+
+def band_damping(f0, q, sr):
+    """The damping k of a band's state-variable filter (see BandPass)."""
+    g = math.tan(math.pi * f0 / sr)
+    f1 = BAND_MATCH * f0
+    t1 = math.tan(math.pi * f1 / sr)
+    return (t1 / g - g / t1) / (q * (f1 / f0 - f0 / f1))
+
+
+class BandPass:
+    """One band of the Smooth stage: a trapezoidal state-variable filter with two outputs.
+
+    held      k * bandpass: unity gain and zero phase on the centre f0 at every sample rate
+              (g = tan(pi f0 / sr)).  This is the part of the added signal that can be
+              withheld; 1 - w * held is the classic cut centred on f0.  The damping k makes
+              the response equal to the analog band-pass  (s/q) / (s^2 + s/q + 1)  at one
+              more frequency, BAND_MATCH x f0 below the centre.  Below the centre the band
+              is then close to its analog shape; above it, it is narrower near Nyquist,
+              as it must be for a filter with zero phase on its centre.
+
+    heard     beta * bandpass + alpha * highpass: what the detector listens to.  alpha and
+              beta are fitted (least squares on the relative error of |H|^2, at
+              BAND_FIT_POINTS log-spaced frequencies from f0 / BAND_FIT_BELOW up to
+              BAND_FIT_ABOVE x f0 or 0.9 x Nyquist) so that its MAGNITUDE follows the analog
+              band-pass, skirts included, at every sample rate: the detector hears the same
+              spectrum whatever the sample rate.  Its phase does not matter.
+
+    Both are  c1 * v1 + c3 * v3  in the filter's own variables: v1 is the band-pass
+    integrator's output and v3 the input minus the low-pass state, so the high-pass is
+    v3 - (g + k) v1.
+    """
+
+    def __init__(self, f0, q, sr):
+        self.f0, self.q, self.sr = float(f0), float(q), float(sr)
+        g = math.tan(math.pi * f0 / sr)
+        k = band_damping(f0, q, sr)
+        g = min(max(g, 1.0e-4), 1.0e3)
+        k = min(max(k, 0.02), 1.0e3)
+        self.g, self.k = g, k
+        # the detector's numerator:  |alpha s^2 + beta s|^2 = alpha^2 x^4 + beta^2 x^2  on s = jx
+        top = min(FIT_FMAX * 0.5 * sr, BAND_FIT_ABOVE * f0)
+        bottom = f0 / BAND_FIT_BELOW
+        m11 = m12 = m22 = r1 = r2 = 0.0
+        for i in range(BAND_FIT_POINTS):
+            f = bottom * (top / bottom) ** (i / (BAND_FIT_POINTS - 1.0))
+            x = math.tan(math.pi * f / sr) / g
+            x2 = x * x
+            den = (1.0 - x2) ** 2 + k * k * x2
+            target = 1.0 / (1.0 + (q * (f / f0 - f0 / f)) ** 2)
+            a = x2 * x2 / (den * target)
+            b = x2 / (den * target)
+            m11 += a * a; m12 += a * b; m22 += b * b
+            r1 += a; r2 += b
+        det = m11 * m22 - m12 * m12
+        alpha2 = (r1 * m22 - r2 * m12) / det if det > 0.0 else 0.0
+        beta2 = (m11 * r2 - m12 * r1) / det if det > 0.0 else k * k
+        if not (alpha2 >= 0.0 and beta2 > 0.0):          # never seen: the plain band-pass
+            alpha2, beta2 = 0.0, k * k
+        alpha, beta = math.sqrt(alpha2), math.sqrt(beta2)
+        self.heard = (beta - alpha * (g + k), alpha)             # coefficients of v1 and v3
+        self.held = (k, 0.0)
+        self._num_heard = (alpha, beta)
+        self._num_held = (0.0, k)
+
+    def _response(self, tans, num):
+        s = 1j * np.asarray(tans, dtype=float) / self.g
+        return (num[0] * s * s + num[1] * s) / (s * s + self.k * s + 1.0)
+
+    def heard_response(self, tans):
+        """Complex response of the detector's output at the frequencies whose tan(pi f / sr) are given."""
+        return self._response(tans, self._num_heard)
+
+    def held_response(self, tans):
+        return self._response(tans, self._num_held)
+
+    def _biquad(self, num):
+        g, k = self.g, self.k
+        a0 = 1.0 + g * k + g * g
+        return (np.array([num[0] + g * num[1], -2.0 * num[0], num[0] - g * num[1]]) / a0,
+                np.array([a0, 2.0 * (g * g - 1.0), 1.0 - g * k + g * g]) / a0)
+
+    def heard_biquad(self):
+        """The detector's output as a biquad (b, a), for the vectorised static path."""
+        return self._biquad(self._num_heard)
+
+    def held_biquad(self):
+        return self._biquad(self._num_held)
+
+
+class SmoothDesign:
+    """Everything about the Smooth stage that depends only on the sample rate.
+
+    The bank: SM_BANDS band-passes with fixed centres (see BandPass).  Each has two outputs:
+    the part of the added signal that can be withheld, with unity gain and zero phase on the
+    band's centre, and what the detector hears, whose magnitude follows the analog band-pass
+    at every sample rate.
+
+    The reference tables: what a pink spectrum (equal power per octave, up to SM_GRID_TOP)
+    produces in each band after a given lift, so that band levels can be referred back to the
+    input whatever the amount and range are doing; the same for the body filter; and how
+    much of each band is heard at its neighbours' centres (the overlap matrix).
+    """
+
+    def __init__(self, sr):
+        self.sr = sr = float(sr)
+        n = SM_BANDS
+        self.f0 = [SM_FIRST_HZ * 2.0 ** ((i - 1) / 3.0) for i in range(n - 1)] + [SM_TOP_HZ]
+        self.on = [f <= SM_TOP_RATIO * sr for f in self.f0]
+        self.centre_tan = [math.tan(math.pi * f / sr) if on else 1.0 for f, on in zip(self.f0, self.on)]
+        self.band = [BandPass(f, SM_Q, sr) if on else None for f, on in zip(self.f0, self.on)]
+        # the grid the lift is sampled on (log spaced, so a pink spectrum weighs every point alike)
+        top = min(SM_GRID_TOP, 0.49 * sr)
+        self.grid = [top * 2.0 ** (-m / SM_GRID_STEP) for m in range(SM_GRID_SIZE)]
+        self.grid_tan = [math.tan(math.pi * f / sr) for f in self.grid]
+        step = math.log(2.0) / SM_GRID_STEP
+        ends = np.ones(SM_GRID_SIZE)
+        ends[0] = ends[-1] = 0.5
+        self.weights = np.zeros((n, SM_GRID_SIZE))            # band power = weights @ |lift - 1|^2 (pink in)
+        for i in range(n):
+            if self.on[i]:
+                self.weights[i] = step * ends * np.abs(self.band[i].heard_response(self.grid_tan)) ** 2
+        # overlap: the real part of what band j withholds, on the centre of band i
+        self.overlap = np.zeros((n, n))
+        for i in range(n):
+            for j in range(n):
+                if self.on[i] and self.on[j]:
+                    self.overlap[i, j] = 1.0 if i == j else float(
+                        np.real(self.band[j].held_response([self.centre_tan[i]])[0]))
+        # body filter on the input, and its level for the same pink spectrum
+        body_hz = min(SM_BODY_HZ, 0.1 * sr)
+        self.body = BandPass(body_hz, SM_BODY_Q, sr)
+        body_grid = [top * 2.0 ** (-m / SM_GRID_STEP) for m in range(SM_BODY_GRID)]
+        body_ends = np.ones(SM_BODY_GRID)
+        body_ends[0] = body_ends[-1] = 0.5
+        self.body_ref = float(np.sum(step * body_ends * np.abs(self.body.heard_response(
+            [math.tan(math.pi * f / sr) for f in body_grid])) ** 2))
+        # control-rate coefficients
+        self.K = K = max(1, int(round(sr / CTRL_HZ)))
+        self.k_det = 1.0 - math.exp(-K / (SM_DET_TAU * sr))
+        self.k_body_rel = 1.0 - math.exp(-K / (SM_BODY_REL * sr))
+        self.k_att = 1.0 - math.exp(-K / (SM_ATT_TAU * sr))
+        self.k_rel = 1.0 - math.exp(-K / (SM_REL_TAU * sr))
+
+    def lift(self, coefs):
+        """What the lift given by the section coefficients (g, k, alpha, beta for each section,
+        as the engine holds them) means for each band.  Returns two lists:
+
+        power   the band's mean square for a unit pink spectrum after the lift: band levels
+                divided by it are levels of the input
+        most    the largest part of the lift the band may withhold.  Withholding w on a band
+                turns the added signal a (relative to the dry one) into a (1 - w BP), which
+                also turns its phase.  Where a is in phase with the dry signal that only ever
+                lowers the output, but where a leads or lags (around the edges of the range)
+                a deep cut would push the output BELOW the dry signal next to the band.  The
+                limit is the largest w for which |1 + a (1 - w BP)| >= 1 at every frequency,
+                taking a as it is on the band's centre: with A = |a|, c = cos(arg a),
+                s = sin(arg a) and v = 1 - w, the root of
+                    ((2c + A) A - s^2) v^2 + (2c (2c + A) + 2 s^2) v - s^2 = 0
+        """
+        def added(tans):
+            t = np.asarray(tans)
+            total = np.zeros(len(t), dtype=complex)          # H - 1, built up without cancellation
+            for q in range(3):
+                g, k, al, be = coefs[4 * q: 4 * q + 4]
+                s = 1j * t / g
+                d = (al * s * s + be * s) / (s * s + k * s + 1.0)
+                total = total + d + total * d
+            return total
+        power = self.weights @ (np.abs(added(self.grid_tan)) ** 2)
+        most = [0.0] * SM_BANDS
+        for i, a in enumerate(added(self.centre_tan)):
+            if self.on[i]:
+                most[i] = min(SM_MAX, _most_withheld(abs(a), a.real, a.imag))
+        return power, most
+
+
+class SmoothControl:
+    """The control-rate part of Smooth: band powers in, withheld amounts out."""
+
+    def __init__(self, design):
+        self.de = design
+        self.reset()
+
+    def reset(self):
+        n = SM_BANDS
+        self.level = [0.0] * n          # smoothed band power, referred to the input
+        self.body_level = 0.0           # smoothed body power, in the same units
+        self.body = 0.0                 # the body: follows its level up at once, falls slowly
+        self.depth = [0.0] * n          # how much of the lift to withhold on each band's centre
+        self.prominence = [0.0] * n     # diagnostics
+        self.brightness = [0.0] * n
+
+    def tick(self, power, body_power, lift, most):
+        """power[i]: mean square of band i over the last control period (mean over channels);
+        body_power: the same for the body filter; lift[i], most[i]: from SmoothDesign.lift().
+        Returns the withheld amounts w[i] for the coming period."""
+        de = self.de
+        n = SM_BANDS
+        lev = self.level
+        for i in range(n):
+            if de.on[i]:
+                target = power[i] / lift[i] if lift[i] > 1.0e-30 else 0.0
+                lev[i] += de.k_det * (target - lev[i])
+        self.body_level += de.k_det * (body_power / de.body_ref - self.body_level)
+        if self.body_level > self.body:
+            self.body = self.body_level
+        else:
+            self.body += de.k_body_rel * (self.body_level - self.body)
+        db = [DB_PER_NEPER * math.log(lev[i] + SM_FLOOR) for i in range(n)]
+        body_db = DB_PER_NEPER * math.log(self.body + SM_FLOOR)
+        dep = self.depth
+        for i in range(1, n - 1):
+            if not de.on[i]:
+                continue
+            below = max(i - SM_REACH, 0)
+            above = min(i + SM_REACH, n - 1)
+            if de.on[above]:
+                envelope = 0.5 * (db[below] + db[above])
+            else:                           # at low sample rates: nothing up there to compare with
+                envelope = db[below]
+            prominence = db[i] - envelope
+            brightness = db[i] - body_db
+            self.prominence[i] = prominence
+            self.brightness[i] = brightness
+            wanted = most[i] * (1.0 - (1.0 - _knee(prominence, SM_PROM_LO, SM_PROM_HI))
+                                * (1.0 - SM_BRIGHT_MAX * _knee(brightness, SM_BRIGHT_LO, SM_BRIGHT_HI)))
+            dep[i] += (de.k_att if wanted > dep[i] else de.k_rel) * (wanted - dep[i])
+            if dep[i] < 1.0e-7 and wanted == 0.0:
+                dep[i] = 0.0
+        # Neighbouring bands overlap.  Dividing each band's share by what all of them together
+        # would do on its centre keeps the total at the wanted depth: exact for one band alone,
+        # for equal neighbours and for all bands alike, and never more than the largest wanted.
+        w = [0.0] * n
+        for i in range(1, n - 1):
+            if dep[i] > 0.0:
+                total = 0.0
+                for j in range(1, n - 1):
+                    total += de.overlap[i, j] * dep[j]
+                w[i] = dep[i] * dep[i] / total
+        return w
+
+
 # ----------------------------------------------------------------------------- the engine
 class _Smooth2:
     """Two cascaded one-pole smoothers, run at the control rate; snaps when settled."""
@@ -338,6 +702,7 @@ class Engine:
         self.s_mix = _Smooth2(1.0, 1e-6)
         self.s_out = _Smooth2(1.0, 1e-7)          # output gain, smoothed as a LINEAR gain
         self.s_dry = _Smooth2(1.0, 1e-6)          # level of the dry signal: 1, or 0 in Delta mode
+        self.s_depth = _Smooth2(0.0, 1e-6)        # depth of the Smooth stage: 1 with Smooth on, else 0
         self.bypass_target = 0.0
         self.bypass_pos = 0.0
         self.bypass_step = 1.0 / max(1.0, BYPASS_MS * 0.001 * self.sr)
@@ -346,6 +711,9 @@ class Engine:
         self.k_rms = 1.0 - math.exp(-1.0 / (LEV_RMS_TAU * self.sr))
         self.k_att = 1.0 - math.exp(-self.K / (LEV_ATT_TAU * self.sr))
         self.k_rel = 1.0 - math.exp(-self.K / (LEV_REL_TAU * self.sr))
+        # smooth
+        self.sm = SmoothDesign(self.sr)
+        self.sm_ctl = SmoothControl(self.sm)
         self.reset()
 
     # -- parameters ---------------------------------------------------------
@@ -354,8 +722,10 @@ class Engine:
         vals = (min(max(float(params.get('creme', 0.4)), 0.0), 1.0), math.log2(lo), math.log2(hi),
                 closure(hi),
                 min(max(float(params.get('mix', 1.0)), 0.0), 1.0), 10.0 ** (float(params.get('outputDb', 0.0)) / 20.0),
-                0.0 if params.get('delta', False) else 1.0)
-        for s, v in zip((self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out, self.s_dry), vals):
+                0.0 if params.get('delta', False) else 1.0,
+                1.0 if params.get('smooth', False) else 0.0)
+        for s, v in zip((self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out, self.s_dry,
+                         self.s_depth), vals):
             if snap:
                 s.snap(v)
             else:
@@ -377,7 +747,25 @@ class Engine:
         self.c_inc = 0.0
         self.count = 0                # samples until the next control tick
         self.min_c = 1.0              # diagnostics
+        self._smooth_clear()
         self._load_coefs(first=True)
+
+    def _smooth_clear(self):
+        """The Smooth stage as it is before it has heard anything."""
+        n = self.nch
+        self.sm_ic1 = [[0.0] * n for _ in range(SM_BANDS)]
+        self.sm_ic2 = [[0.0] * n for _ in range(SM_BANDS)]
+        self.sm_acc = [[0.0] * SM_BANDS for _ in range(n)]     # sum of squares since the last tick
+        self.sm_body1 = [0.0] * n
+        self.sm_body2 = [0.0] * n
+        self.sm_body_acc = [0.0] * n
+        self.sm_w = [0.0] * SM_BANDS
+        self.sm_w_inc = [0.0] * SM_BANDS
+        self.sm_w_tgt = [0.0] * SM_BANDS
+        self.sm_active = False
+        self.sm_lift = None           # recomputed when the stage wakes up or the sections move
+        self.sm_most = None
+        self.sm_ctl.reset()
 
     def _targets(self):
         g_db = G_MAX_DB * self.s_amt.b
@@ -387,11 +775,12 @@ class Engine:
         flat = []
         for d in secs:
             flat += [d['g'], d['k'], d['alpha'], d['beta']]
-        flat += [self.s_mix.b, self.s_out.b, self.s_dry.b]
+        flat += [self.s_mix.b, self.s_out.b, self.s_dry.b, self.s_depth.b]
         return flat
 
     def _load_coefs(self, first=False):
         tgt = self._targets()
+        self.sm_lift = None
         if first:
             self.cur = list(tgt)
             self.inc = [0.0] * len(tgt)
@@ -408,7 +797,10 @@ class Engine:
             self.cur = list(self.tgt)
             self.inc = [0.0] * len(self.cur)
             self.ramping = False
-        smoothers = (self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out, self.s_dry)
+        if was_ramping:
+            self.sm_lift = None
+        smoothers = (self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out, self.s_dry, self.s_depth)
+        lift_coefs = list(self.cur[:12])    # the sections as they were at the end of the last period
         if any(s.moving() or s.a != s.target for s in smoothers):
             for s in smoothers:
                 s.tick(self.sm_coef)
@@ -423,6 +815,23 @@ class Engine:
         c_tgt = 10.0 ** (-self.gr_db / 20.0)
         self.c_inc = (c_tgt - self.c_cur) / self.K
         self.c_tgt = c_tgt
+        # 3) smooth: awake while its depth is not exactly zero, or is on its way up from zero
+        active = self.cur[15] != 0.0 or (self.ramping and self.tgt[15] != 0.0)
+        if not active:
+            if self.sm_active:
+                self._smooth_clear()
+            return
+        self.sm_active = True
+        if self.sm_lift is None:
+            self.sm_lift, self.sm_most = self.sm.lift(lift_coefs)
+        scale = 1.0 / (self.nch * self.K)
+        power = [scale * sum(self.sm_acc[ch][i] for ch in range(self.nch)) for i in range(SM_BANDS)]
+        body = scale * sum(self.sm_body_acc)
+        for ch in range(self.nch):
+            self.sm_acc[ch] = [0.0] * SM_BANDS
+            self.sm_body_acc[ch] = 0.0
+        self.sm_w_tgt = self.sm_ctl.tick(power, body, self.sm_lift, self.sm_most)
+        self.sm_w_inc = [(t - w) / self.K for t, w in zip(self.sm_w_tgt, self.sm_w)]
 
     # -- audio --------------------------------------------------------------
     def process_block(self, x):
@@ -445,6 +854,8 @@ class Engine:
             if self.count == 0:
                 if self.c_inc != 0.0:
                     self.c_cur = self.c_tgt
+                if self.sm_active:
+                    self.sm_w = list(self.sm_w_tgt)
                 self._control_tick()
                 cur = self.cur
                 inc = self.inc
@@ -460,6 +871,12 @@ class Engine:
             mix = cur[12]
             og = cur[13]
             dry = cur[14]
+            depth = cur[15]
+            if self.sm_active:
+                sm = self.sm
+                sw = self.sm_w
+                for b in range(SM_BANDS):
+                    sw[b] += self.sm_w_inc[b]
             # bypass crossfade position (raised cosine)
             if self.bypass_pos != self.bypass_target:
                 d = self.bypass_step if self.bypass_target > self.bypass_pos else -self.bypass_step
@@ -483,9 +900,43 @@ class Engine:
                     dlt = r32(al * (s - k * v1 - v2) + be * v1)
                     air = r32(air + dlt)
                     s = r32(s + dlt)
+                heard = air
+                if self.sm_active:
+                    # the bank on the added signal: band powers for the detector, and the
+                    # weighted sum of the bands that is withheld
+                    held = 0.0
+                    acc = self.sm_acc[ch]
+                    for b in range(SM_BANDS):
+                        bp = sm.band[b]
+                        if bp is None:
+                            continue
+                        g = bp.g
+                        a1c = 1.0 / (1.0 + g * (g + bp.k))
+                        v3 = air - self.sm_ic2[b][ch]
+                        v1 = r32(a1c * self.sm_ic1[b][ch] + g * a1c * v3)
+                        v2 = r32(self.sm_ic2[b][ch] + g * v1)
+                        self.sm_ic1[b][ch] = r32(2.0 * v1 - self.sm_ic1[b][ch])
+                        self.sm_ic2[b][ch] = r32(2.0 * v2 - self.sm_ic2[b][ch])
+                        heard_band = r32(bp.heard[0] * v1 + bp.heard[1] * v3)
+                        acc[b] += heard_band * heard_band
+                        held += sw[b] * r32(bp.k * v1)
+                    # the body filter on the input
+                    bp = sm.body
+                    g = bp.g
+                    a1c = 1.0 / (1.0 + g * (g + bp.k))
+                    v3 = xi - self.sm_body2[ch]
+                    v1 = r32(a1c * self.sm_body1[ch] + g * a1c * v3)
+                    v2 = r32(self.sm_body2[ch] + g * v1)
+                    self.sm_body1[ch] = r32(2.0 * v1 - self.sm_body1[ch])
+                    self.sm_body2[ch] = r32(2.0 * v2 - self.sm_body2[ch])
+                    heard_band = bp.heard[0] * v1 + bp.heard[1] * v3
+                    self.sm_body_acc[ch] += heard_band * heard_band
+                    air = r32(air - depth * held)
+                    if SM_LEVELLER_HEARS_SMOOTHED:
+                        heard = air
                 # side chain: weighting, mean square, 3 x one-pole
-                wv = wb0 * air + wb1 * self.wx1[ch] + wp * self.wy1[ch]
-                self.wx1[ch] = air
+                wv = wb0 * heard + wb1 * self.wx1[ch] + wp * self.wy1[ch]
+                self.wx1[ch] = heard
                 self.wy1[ch] = wv
                 psum += wv * wv
                 y = r32((dry * xi + mix * c * air) * og)
@@ -522,9 +973,15 @@ def _process_static(x, sr, params):
         dl = lfilter(d['b'] - d['a'], d['a'], s, axis=1)
         air += dl
         s = s + dl
+    heard = air
+    smooth_info = None
+    if params.get('smooth', False):
+        air, smooth_info = _smooth_static(x, air, sr, secs, K)
+        if SM_LEVELLER_HEARS_SMOOTHED:
+            heard = air
     # side chain
     wb0, wb1, wp = weighting_coeffs(sr)
-    wv = lfilter([wb0, wb1], [1.0, -wp], air, axis=1)
+    wv = lfilter([wb0, wb1], [1.0, -wp], heard, axis=1)
     p = np.mean(wv * wv, axis=0)
     k_rms = 1.0 - math.exp(-1.0 / (LEV_RMS_TAU * sr))
     e = p
@@ -548,7 +1005,58 @@ def _process_static(x, sr, params):
     frac = (idx % K + 1) / K
     c = c_t[j] + (c_t[j + 1] - c_t[j]) * frac
     y = (dry * x + mix * c * air) * og
-    return y, dict(min_c=float(np.min(c)) if n else 1.0, c=c, air=air)
+    info = dict(min_c=float(np.min(c)) if n else 1.0, c=c, air=air)
+    if smooth_info is not None:
+        info.update(smooth_info)
+    return y, info
+
+
+def _smooth_static(x, air, sr, secs, K):
+    """The Smooth stage for parameters that do not change, with Smooth on from the start:
+    the same numbers as Engine, with the filters vectorised.  Returns the smoothed added
+    signal and what the stage did (band signals, w per tick and per sample)."""
+    nch, n = air.shape
+    de = SmoothDesign(sr)
+    ctl = SmoothControl(de)
+    coefs = []
+    for d in secs:
+        coefs += [d['g'], d['k'], d['alpha'], d['beta']]
+    lift, most = de.lift(coefs)
+    bands = np.zeros((SM_BANDS, nch, n))            # what could be withheld
+    heard = np.zeros((SM_BANDS, nch, n))            # what the detector hears
+    for i in range(SM_BANDS):
+        if de.on[i]:
+            b, a = de.band[i].held_biquad()
+            bands[i] = lfilter(b, a, air, axis=1)
+            b, a = de.band[i].heard_biquad()
+            heard[i] = lfilter(b, a, air, axis=1)
+    b, a = de.body.heard_biquad()
+    body = lfilter(b, a, x, axis=1)
+    nt = (n + K - 1) // K                       # control ticks at samples 0, K, 2K, ...
+    whole = (n // K) * K
+    # mean square over each control period and over the channels; tick j hears period j - 1
+    power = np.zeros((nt + 1, SM_BANDS))
+    body_power = np.zeros(nt + 1)
+    if whole:
+        periods = (heard[:, :, :whole] ** 2).reshape(SM_BANDS, nch, whole // K, K)
+        power[1:1 + whole // K] = periods.mean(axis=(1, 3)).T
+        body_power[1:1 + whole // K] = (body[:, :whole] ** 2).reshape(nch, whole // K, K).mean(axis=(0, 2))
+    w_t = np.zeros((nt + 1, SM_BANDS))
+    prominence = np.zeros((nt, SM_BANDS))
+    brightness = np.zeros((nt, SM_BANDS))
+    wanted = np.zeros((nt, SM_BANDS))
+    for j in range(nt):
+        w_t[j + 1] = ctl.tick(power[j], body_power[j], lift, most)
+        prominence[j] = ctl.prominence
+        brightness[j] = ctl.brightness
+        wanted[j] = ctl.depth
+    idx = np.arange(n)
+    j = idx // K
+    frac = (idx % K + 1) / K
+    w = w_t[j] + (w_t[j + 1] - w_t[j]) * frac[:, None]        # (n, bands)
+    held = np.einsum('nb,bcn->cn', w, bands)
+    return air - held, dict(bands=bands, heard=heard, w=w, w_ticks=w_t[1:], prominence=prominence, brightness=brightness,
+                            depth=wanted, lift=lift, most=most, raw_air=air, design=de)
 
 
 def process(x, sr, params, engine_path=False, return_info=False):

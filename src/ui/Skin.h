@@ -42,8 +42,10 @@ namespace metrics
     inline constexpr float smallRingWidth = 3.0f;
     inline constexpr float capRatio = 0.72f;             // cap diameter / ring diameter
     inline constexpr float thumbDiameter = 18.0f;        // range slider handles
-    inline constexpr float switchWidth = 34.0f;
+    inline constexpr float switchWidth = 34.0f;          // the "Active" switch in the header
     inline constexpr float switchHeight = 18.0f;
+    inline constexpr float largeSwitchWidth = 38.0f;     // the "Smooth" switch between the small knobs
+    inline constexpr float largeSwitchHeight = 20.0f;
 
     inline constexpr int menuMargin = 20;                // room around the menu panel for its shadow, which fades out 19 below it
     inline constexpr int menuPadding = 5;                // inside the panel, above and below the items
@@ -97,7 +99,7 @@ public:
     /** A range-slider handle: a small cap. */
     void drawThumb (juce::Graphics&, juce::Point<float> centre, bool emphasised);
 
-    /** position runs from 0 (off) to 1 (on). */
+    /** A switch of any size: its parts keep their proportions. position runs from 0 (off) to 1 (on). */
     void drawSwitch (juce::Graphics&, juce::Rectangle<float> area, float position, bool showFocus) const;
 
     void drawGear (juce::Graphics&, juce::Rectangle<float> area, juce::Colour) const;

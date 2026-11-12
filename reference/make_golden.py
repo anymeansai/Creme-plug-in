@@ -45,10 +45,18 @@ def noise(count, amplitude, seed=1):
     return out
 
 
-def params(creme, low, high, mix=1.0, output_db=0.0, bypass=False, delta=False):
+def tone(count, sr, frequency, amplitude):
+    """The same sine as test::sine in tests/Measure.h."""
+    step = 2.0 * np.pi * frequency / sr
+    return np.array([np.float32(amplitude * np.sin(step * i)) for i in range(count)], dtype=np.float32)
+
+
+def params(creme, low, high, mix=1.0, output_db=0.0, bypass=False, delta=False, smooth=False):
     p = dict(creme=creme, lowHz=low, highHz=high, mix=mix, outputDb=output_db, bypass=bypass)
     if delta:   # left out when off, so the cases without Delta read exactly as they always have
         p['delta'] = True
+    if smooth:  # the same for Smooth
+        p['smooth'] = True
     return p
 
 
@@ -67,8 +75,12 @@ def response_cases():
     return cases
 
 
-def waveform_case(name, sr, channels, count, amplitude, first, start, stride, switch_at=-1, second=None):
-    x = noise(count, amplitude).astype(np.float64)
+def waveform_case(name, sr, channels, count, amplitude, first, start, stride, switch_at=-1, second=None,
+                  tone_hz=0.0, tone_amplitude=0.0):
+    x = noise(count, amplitude)
+    if tone_hz > 0.0:   # a narrow component sticking out of the noise, for Smooth to find
+        x = x + tone(count, sr, tone_hz, tone_amplitude)
+    x = x.astype(np.float64)
     x = np.tile(x, (channels, 1))
     engine = ref.Engine(sr, channels)
     engine.set_params(first, snap=True)
@@ -82,6 +94,9 @@ def waveform_case(name, sr, channels, count, amplitude, first, start, stride, sw
                 samples=[round(float(v), 7) for v in y[0, start::stride]])
     if second is not None:
         case['second'] = second
+    if tone_hz > 0.0:
+        case['toneHz'] = tone_hz
+        case['toneAmplitude'] = tone_amplitude
     return case
 
 
@@ -102,6 +117,22 @@ def waveform_cases():
                       switch_at=960, second=params(0.8, 5000.0, 20000.0, 0.7, -2.0, delta=True)),
         # Delta on from the start, loud input: only the added signal, leveller working.
         waveform_case('delta', 44100, 1, 4410, 0.5, params(1.0, 6000.0, 20000.0, 0.8, 3.0, delta=True), 3000, 2),
+        # Smooth on from the start. White noise is bright, and a 5 kHz tone sticks out of it:
+        # the lift is withheld around the tone and, less, across the top.
+        waveform_case('smooth', 48000, 1, 9600, 0.1, params(1.0, 3000.0, 20000.0, smooth=True), 7200, 4,
+                      tone_hz=5000.0, tone_amplitude=0.08),
+        # Smooth switched on part-way, stereo, with partial mix and output trim: its depth
+        # fades in while its detector starts from nothing.
+        waveform_case('smoothSwitch', 44100, 2, 9600, 0.1, params(0.8, 2000.0, 20000.0, 0.7, -2.0), 4800, 8,
+                      switch_at=4800, second=params(0.8, 2000.0, 20000.0, 0.7, -2.0, smooth=True),
+                      tone_hz=7000.0, tone_amplitude=0.1),
+        # Smooth with Delta, at a high sample rate and loud enough for the leveller to work:
+        # only what is added, with the harsh part of it withheld.
+        waveform_case('smoothDelta', 96000, 1, 19200, 0.4, params(1.0, 6000.0, 18000.0, 0.9, 1.5, delta=True, smooth=True),
+                      14400, 8, tone_hz=9000.0, tone_amplitude=0.15),
+        # Smooth switched off again while the amount and the range move: everything glides.
+        waveform_case('smoothOff', 48000, 2, 9600, 0.1, params(0.9, 4000.0, 20000.0, smooth=True), 4800, 8,
+                      switch_at=4800, second=params(0.5, 2500.0, 14000.0), tone_hz=6000.0, tone_amplitude=0.1),
     ]
 
 

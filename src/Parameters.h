@@ -15,6 +15,7 @@ namespace id
     inline constexpr const char* highFreq = "highFreq";  // upper edge of the enhanced band, Hz
     inline constexpr const char* mix      = "mix";       // dry/wet, 0..100 %
     inline constexpr const char* output   = "output";    // output trim, dB
+    inline constexpr const char* smooth   = "smooth";    // hold the lift back where the sound is already harsh
     inline constexpr const char* delta    = "delta";     // hear only what is added, without the dry signal
     inline constexpr const char* bypass   = "bypass";    // host-visible bypass
 }

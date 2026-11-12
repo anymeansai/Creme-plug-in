@@ -10,6 +10,7 @@ A high-frequency "air" enhancer plug-in (VST3). One big knob adds open, smooth t
 | **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the band that is enhanced. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. |
 | **Mix** | Blends the processed signal with the dry signal. |
 | **Output** | Output trim, −24 to +12 dB. |
+| **Smooth** | Holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level. It never cuts the original signal. Off by default. |
 | **Delta (Δ)** | Plays only what Crème adds, without the dry signal, so you can hear exactly what it is doing. Mix and Output still apply. |
 | **Active** | Click-free bypass. |
 | **Settings (gear)** | Look (Crème Brûlée, Whipped, Espresso) and window size. Both are remembered for every instance. |
@@ -35,7 +36,8 @@ Crème only ever adds to the dry signal: it works out the "air" that a smooth sh
 
 - **The curve.** With the top open, a maximally flat shelf rises through the low handle, up to +11 dB at 100 %. With the high handle below 20 kHz it becomes a flat-topped band between the two handles. The handles sit on the half-lift points. Each quarter turn of Crème adds the same number of decibels.
 - **The same at every sample rate.** The filters are fitted to their analog curves right up the top octave, so 44.1 kHz sounds like 192 kHz without oversampling.
-- **Smooth on loud, bright moments.** A slow, stereo-linked leveller acts on the added air only. Quiet detail gets the full lift; a loud "s" or cymbal hit gets a little less. It adds no harmonics.
+- **Gentle on loud, bright moments.** A slow, stereo-linked leveller acts on the added air only. Quiet detail gets the full lift; a loud "s" or cymbal hit gets a little less. It adds no harmonics.
+- **Smooth.** With the Smooth switch on, Crème looks at the track's spectrum and holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level. It never cuts the original signal.
 - **No latency**, and no aliasing: there is nothing non-linear at audio rate.
 
 ## Install
