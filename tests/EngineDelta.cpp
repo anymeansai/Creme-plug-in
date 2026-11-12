@@ -1,4 +1,4 @@
-// Delta: the output is only what the engine adds, without the dry signal.
+// Delta: the output is only what the engine adds, without the dry signal, kept to the range.
 
 #include "Measure.h"
 #include "TestFramework.h"
@@ -21,17 +21,21 @@ double largestStep (const float* samples, int from, int numSamples)
 
 } // namespace
 
-CREME_TEST (deltaIsWhatIsAdded)
+CREME_TEST (deltaIsWhatIsAddedInsideTheRange)
 {
-    // Delta on = Delta off minus the dry signal at the output gain: the mix scales what is
-    // added, the output gain applies to it, and the leveller works exactly as it does
-    // without Delta (the input is loud enough to keep it busy).
+    // Delta plays what is added, kept to the range that is set. Inside the range it is the
+    // difference between the output and the dry signal: the mix scales it, the output gain
+    // applies to it, and the leveller works as it does without Delta. Outside the range,
+    // where that difference is only the phase turn an equaliser leaves around its band and
+    // not a lift, Delta is silent.
     struct Setting { float creme, lowHz, highHz, mix, outputDb; };
 
     const Setting settings[] = { { 1.0f, 6000.0f, 20000.0f, 1.0f, 0.0f },     // open top, full mix
-                                 { 0.7f, 3000.0f, 12000.0f, 0.6f, -3.0f },    // closed band, partial mix, trimmed down
+                                 { 0.25f, 2000.0f, 6300.0f, 1.0f, 0.0f },     // closed band, small amount
+                                 { 0.7f, 3000.0f, 6000.0f, 0.6f, -3.0f },     // closed band, partial mix, trimmed down
                                  { 0.4f, 8000.0f, 20000.0f, 0.35f, 6.0f } };  // partial mix, trimmed up
 
+    const auto sampleRate = 48000.0;
     const auto numSamples = 24000;
     const auto input = noise (numSamples, 0.5);
 
@@ -53,34 +57,47 @@ CREME_TEST (deltaIsWhatIsAdded)
                 params.delta = delta;
 
                 creme::Engine engine;
-                engine.prepare (48000.0, 512, channels);
+                engine.prepare (sampleRate, 512, channels);
 
                 outputs[delta ? 1 : 0] = test::toBuffer (input, channels);
                 test::processInBlocks (engine, outputs[delta ? 1 : 0], params, 512);
             }
 
-            const auto gain = test::dbToGain (static_cast<double> (setting.outputDb));
-            double worst = 0.0, peak = 0.0;
+            // The whole difference between the output and the dry signal, for comparison.
+            const auto gain = static_cast<float> (test::dbToGain (static_cast<double> (setting.outputDb)));
+            std::vector<float> difference (static_cast<size_t> (numSamples));
 
-            for (int channel = 0; channel < channels; ++channel)
-            {
-                for (int i = 0; i < numSamples; ++i)
-                {
-                    const auto whole = static_cast<double> (outputs[0].getSample (channel, i));
-                    const auto added = static_cast<double> (outputs[1].getSample (channel, i));
-                    const auto dry = gain * static_cast<double> (input[static_cast<size_t> (i)]);
+            for (int i = 0; i < numSamples; ++i)
+                difference[static_cast<size_t> (i)] = outputs[0].getSample (channels - 1, i) - gain * input[static_cast<size_t> (i)];
 
-                    worst = std::max (worst, std::abs (added - (whole - dry)));
-                    peak = std::max (peak, std::abs (added));
-                }
-            }
+            const auto* heard = outputs[1].getReadPointer (channels - 1);
+            const auto openTop = setting.highHz >= 20000.0f;
+            const auto insideFrom = 1.25 * setting.lowHz;
+            const auto insideTo = openTop ? 18000.0 : 0.85 * setting.highHz;
 
             std::ostringstream where;
-            where << "creme " << setting.creme << ", mix " << setting.mix << ", " << setting.outputDb << " dB, "
-                  << channels << " channel(s)";
+            where << "creme " << setting.creme << ", " << setting.lowHz << "-" << setting.highHz << " Hz, mix " << setting.mix
+                  << ", " << setting.outputDb << " dB, " << channels << " channel(s)";
 
-            CHECK_MSG (test::gainToDb (worst) < -100.0, where.str() << ": differs by " << test::gainToDb (worst) << " dBFS");
-            CHECK_MSG (test::gainToDb (peak) > -40.0, where.str() << ": the added signal peaks at only " << test::gainToDb (peak) << " dBFS");
+            const auto inside = test::bandPowerDb (heard, numSamples, sampleRate, insideFrom, insideTo);
+            const auto insideWhole = test::bandPowerDb (difference.data(), numSamples, sampleRate, insideFrom, insideTo);
+            CHECK_MSG (std::abs (inside - insideWhole) < 0.5,
+                       where.str() << ": inside the range Delta is " << inside << " dB, the difference " << insideWhole << " dB");
+            CHECK_MSG (inside > -70.0, where.str() << ": Delta is only " << inside << " dB inside the range");
+
+            // Below the range: far under the level inside it, and far under the difference.
+            const auto below = test::bandPowerDb (heard, numSamples, sampleRate, 100.0, 0.375 * setting.lowHz);
+            const auto belowWhole = test::bandPowerDb (difference.data(), numSamples, sampleRate, 100.0, 0.375 * setting.lowHz);
+            CHECK_MSG (below < inside - 30.0, where.str() << ": below the range Delta is " << below << " dB, inside " << inside << " dB");
+            CHECK_MSG (below < belowWhole - 20.0, where.str() << ": below the range Delta is " << below << " dB, the difference " << belowWhole << " dB");
+
+            // Above a closed band, the same.
+            if (! openTop && 2.0 * setting.highHz < 20000.0)
+            {
+                const auto above = test::bandPowerDb (heard, numSamples, sampleRate, 2.0 * setting.highHz, 20000.0);
+                const auto aboveWhole = test::bandPowerDb (difference.data(), numSamples, sampleRate, 2.0 * setting.highHz, 20000.0);
+                CHECK_MSG (above < aboveWhole - 12.0, where.str() << ": above the range Delta is " << above << " dB, the difference " << aboveWhole << " dB");
+            }
         }
     }
 }

@@ -477,9 +477,10 @@ CREME_TEST (smoothAtZeroAmountIsTheInput)
     }
 }
 
-CREME_TEST (smoothDeltaIsStillWhatIsAdded)
+CREME_TEST (smoothDeltaIsStillWhatIsAddedInsideTheRange)
 {
-    // With Smooth working, Delta on = Delta off minus the dry signal at the output gain.
+    // With Smooth working, Delta is still Delta off minus the dry signal at the output
+    // gain, inside the range (outside it Delta is silent: see EngineDelta.cpp).
     struct Setting { float creme, lowHz, highHz, mix, outputDb; };
 
     const Setting list[] = { { 1.0f, 3000.0f, 20000.0f, 1.0f, 0.0f },
@@ -505,18 +506,25 @@ CREME_TEST (smoothDeltaIsStillWhatIsAdded)
         params.smooth = false;
         const auto addedWithoutSmooth = process (input, params, 48000.0, 1, 2);
 
-        const auto gain = test::dbToGain (static_cast<double> (setting.outputDb));
-        double worst = 0.0, smoothDoes = 0.0;
+        const auto gain = static_cast<float> (test::dbToGain (static_cast<double> (setting.outputDb)));
+        std::vector<float> difference (input.size());
+        double smoothDoes = 0.0;
 
         for (size_t i = 0; i < input.size(); ++i)
         {
-            worst = std::max (worst, std::abs (static_cast<double> (added[i]) - (static_cast<double> (whole[i]) - gain * static_cast<double> (input[i]))));
+            difference[i] = whole[i] - gain * input[i];
 
             if (i >= input.size() / 2)
                 smoothDoes = std::max (smoothDoes, std::abs (static_cast<double> (added[i]) - static_cast<double> (addedWithoutSmooth[i])));
         }
 
-        CHECK_MSG (test::gainToDb (worst) < -100.0, "creme " << setting.creme << ": Delta differs from what is added by " << test::gainToDb (worst) << " dBFS");
+        const auto from = 1.25 * setting.lowHz;
+        const auto to = setting.highHz >= 20000.0f ? 18000.0 : 0.85 * setting.highHz;
+        const auto heard = test::bandPowerDb (added.data(), numSamples, 48000.0, from, to);
+        const auto wholeDifference = test::bandPowerDb (difference.data(), numSamples, 48000.0, from, to);
+
+        CHECK_MSG (std::abs (heard - wholeDifference) < 0.5,
+                   "creme " << setting.creme << ": inside the range Delta is " << heard << " dB, what is added " << wholeDifference << " dB");
         CHECK_MSG (test::gainToDb (smoothDoes) > -40.0, "creme " << setting.creme << ": Smooth changes what is added by only " << test::gainToDb (smoothDoes) << " dBFS");
     }
 }

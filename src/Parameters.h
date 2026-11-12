@@ -21,12 +21,14 @@ namespace id
 }
 
 // Main amount
-inline constexpr float cremeMin = 0.0f, cremeMax = 100.0f, cremeDefault = 40.0f;
+// The defaults sit where published mixing and mastering advice puts an "air" lift: a shelf
+// from about 10 kHz, a couple of decibels (20 % is 2.2 dB). See "How to use" in the README.
+inline constexpr float cremeMin = 0.0f, cremeMax = 100.0f, cremeDefault = 20.0f;
 
 // Frequency range. Both edges share one logarithmic track in the editor
 // (trackMinHz..trackMaxHz); the high edge at its maximum means "open top":
 // everything above the low edge is enhanced.
-inline constexpr float lowFreqMin  = 1000.0f, lowFreqMax  = 16000.0f, lowFreqDefault  = 6000.0f;
+inline constexpr float lowFreqMin  = 1000.0f, lowFreqMax  = 16000.0f, lowFreqDefault  = 10000.0f;
 inline constexpr float highFreqMin = 2000.0f, highFreqMax = 20000.0f, highFreqDefault = 20000.0f;
 inline constexpr float trackMinHz  = lowFreqMin, trackMaxHz = highFreqMax;
 

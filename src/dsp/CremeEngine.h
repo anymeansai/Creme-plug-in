@@ -17,7 +17,7 @@ struct EngineParams
     float mix      = 1.0f;      // dry/wet, 0..1
     float outputDb = 0.0f;      // output trim
     bool  smooth   = false;     // hold the lift back where the sound is already harsh
-    bool  delta    = false;     // output only what is added, without the dry signal
+    bool  delta    = false;     // output only what is added, without the dry signal, kept to the range
     bool  bypassed = false;     // click-free, latency-compensated bypass; wins over delta
 };
 

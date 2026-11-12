@@ -11,7 +11,7 @@ A high-frequency "air" enhancer plug-in (VST3). One big knob adds open, smooth t
 | **Mix** | Blends the processed signal with the dry signal. |
 | **Output** | Output trim, −24 to +12 dB. |
 | **Smooth** | Holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level. It never cuts the original signal. Off by default. |
-| **Delta (Δ)** | Plays only what Crème adds, without the dry signal, so you can hear exactly what it is doing. Mix and Output still apply. |
+| **Delta (Δ)** | Plays only what Crème adds, without the dry signal and kept to the range you set, so you can hear what it is doing. Mix and Output still apply. |
 | **Active** | Click-free bypass. |
 | **Settings (gear)** | Look (Crème Brûlée, Whipped, Espresso) and window size. Both are remembered for every instance. |
 
@@ -19,16 +19,26 @@ Knobs: drag to turn, hold Shift for fine adjustment, double-click to reset, doub
 
 ## How to use
 
-1. **Place it late.** Put Crème after compression and de-essing, on a vocal, an instrument bus or the mix bus.
-2. **Start at zero.** Turn Crème up from 0 % until the top opens up, then back it off a little. As a guide: 15–35 % on a full mix, 30–60 % on a vocal or a dull instrument. Above 70 % is an effect.
-3. **Choose where the air starts** with the low Range handle (high handle at 20 kHz, the open top):
-   - **10–12 kHz and up:** pure air and sheen. The safest setting; hard to make harsh.
-   - **6–8 kHz:** air plus clarity and presence. The default.
-   - **3–5 kHz:** adds bite and forwardness. Use small amounts; this is where harshness lives.
-4. **Or lift a band.** Pull the high handle down to lift only between the handles, for presence without extra hiss on top (for example 3–8 kHz).
-5. **Check with Delta.** Press the triangle to hear only what Crème adds. If you hear spitty "s" sounds or cymbal fizz in there, move the low handle up or turn Crème down.
-6. **Match the level.** Brighter always sounds better when it is also louder. Pull Output down until switching Active off and on keeps the same loudness, then judge.
-7. **Blend with Mix** if you want to set the tone first and dial the amount in afterwards.
+The numbers below follow published advice from mixing and mastering engineers (sources at the end of this section), translated into Crème's controls. They are starting points; your ears and a reference track decide. Crème's defaults (20 %, from 10 kHz, open top) sit in the middle of them.
+
+1. **Fix first, add air last.** Put Crème after compression and de-essing. Engineers treat sibilance and harshness before they brighten, because a lift makes both worse.
+2. **Use little.** Each 10 % of Crème is about 1 dB of lift.
+   - **Mix bus or master:** 10–20 % (1–2 dB).
+   - **Vocal or a single instrument:** 15–30 % (1.5–3 dB); more only on a dark recording.
+   - Above that it is an effect, not a polish.
+3. **Start the air at 10–12 kHz** with the low Range handle, high handle at 20 kHz (the open top). That is where the classic "air" shelf sits.
+   - **Already bright, or the "s" sounds jump out:** move the low handle up to 14–16 kHz.
+   - **Below about 8 kHz** you are lifting presence (4–6 kHz) and then the zone where harshness lives (2–5 kHz). Use less, and turn Smooth on.
+4. **Or lift a band.** Pull the high handle down to lift only between the handles, for presence without extra hiss on top.
+5. **Turn Smooth on** when the lift brings out a piercing note, a hard "s" or cymbal fizz. It holds the lift back just there.
+6. **Check with Delta.** Press the triangle to hear only what Crème adds. If what you hear is spitty or fizzy, move the low handle up, turn Crème down, or turn Smooth on.
+7. **Match the level.** Brighter sounds better when it is also louder. Pull Output down until switching Active off and on keeps the same loudness, then judge.
+
+Where the numbers come from:
+
+- Master and mix bus: a high shelf of 1–2 dB from about 10 kHz, moved up to 12–14 kHz if it turns sibilant ([Thomann mastering guide](https://www.thomann.co.uk/onlineexpert_page_mastering_frequency_processing_equaliser_and_filter.html), [Violet Recording](https://violetrecording.com/how-to-fix-a-dull-mix/), [Music Guy Mixing](https://www.musicguymixing.com/?p=1917)).
+- Vocals: a shelf of 1–3 dB from 12 kHz, or from 16 kHz on a bright recording; sibilance at 5–8 kHz and harshness at 2–5 kHz dealt with first ([Avid](https://www.avid.com/resource-center/how-to-eq-vocals), [Sage Audio](https://sageaudio.com/articles/how-to-eq-vocals), [Recording Magazine](https://www.recordingmag.com/resources/recording-info/on-mixing/eq-and-your-vocal-track/)).
+- Frequency zones: presence around 4–6 kHz, air from about 10 kHz ([Audient](https://audient.com/tutorial/frequency-ranges-explained/), [Sound On Sound](https://www.soundonsound.com/techniques/using-eq)).
 
 ## How it works
 

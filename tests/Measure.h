@@ -190,6 +190,30 @@ inline std::vector<double> spectrumDb (const float* samples, int order)
     return out;
 }
 
+/** Mean power in dB of the part of a signal between two frequencies, from a Hann-windowed
+    spectrum of its last 2^order samples. */
+inline double bandPowerDb (const float* samples, int numSamples, double sampleRate,
+                           double lowHz, double highHz, int order = 14)
+{
+    const auto size = 1 << order;
+    const auto spectrum = spectrumDb (samples + (numSamples - size), order);
+    double sum = 0.0;
+    int count = 0;
+
+    for (size_t bin = 0; bin < spectrum.size(); ++bin)
+    {
+        const auto frequency = static_cast<double> (bin) * sampleRate / size;
+
+        if (frequency >= lowHz && frequency <= highHz)
+        {
+            sum += std::pow (10.0, spectrum[bin] / 10.0);
+            ++count;
+        }
+    }
+
+    return 10.0 * std::log10 (std::max (sum / std::max (count, 1), 1.0e-30));
+}
+
 /** Loudest spectral bin in dBFS, ignoring bins within +/- guard of any listed frequency. */
 inline double loudestOtherBinDb (const std::vector<double>& spectrum, double sampleRate,
                                  const std::vector<double>& ignoreFrequencies, int guardBins = 6)

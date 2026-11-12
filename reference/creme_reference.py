@@ -179,6 +179,15 @@ SM_LEVELLER_HEARS_SMOOTHED = False   # the leveller's detector listens to air, n
                                      #   above; True is only there to measure the alternative)
 
 
+# Delta: what is heard is kept to the range.  Output minus input also holds the small phase
+# turn every equaliser gives the frequencies around its band; that is not a lift and is not
+# heard in the output, so steep filters just outside the range take it out of what Delta plays.
+AUD_LOW_RATIO  = 0.75       # 4th-order Butterworth high-pass at this x the low edge
+AUD_HIGH_RATIO = 1.33       # 4th-order Butterworth low-pass at this x the high edge, blended in by the closure
+AUD_TOP_RATIO  = 0.45       # neither corner goes above this x the sample rate
+AUD_K          = (float(np.float32(1.8477590650225735)), float(np.float32(0.7653668647301796)))   # 1/Q of the two sections
+
+
 # ----------------------------------------------------------------------------- helpers
 def constrain_range(low_hz, high_hz):
     lo = min(max(float(low_hz), LOW_MIN), LOW_MAX)
@@ -702,6 +711,10 @@ class Engine:
         self.s_mix = _Smooth2(1.0, 1e-6)
         self.s_out = _Smooth2(1.0, 1e-7)          # output gain, smoothed as a LINEAR gain
         self.s_dry = _Smooth2(1.0, 1e-6)          # level of the dry signal: 1, or 0 in Delta mode
+        # Delta's range filters (see AUD_*): two high-pass, then two low-pass TPT sections per channel
+        self.aud = [[0.0] * 8 for _ in range(self.nch)]
+        self.aud_active = False
+        self.aud_g_hp = self.aud_g_lp = self.aud_t = 0.0
         self.s_depth = _Smooth2(0.0, 1e-6)        # depth of the Smooth stage: 1 with Smooth on, else 0
         self.bypass_target = 0.0
         self.bypass_pos = 0.0
@@ -747,6 +760,8 @@ class Engine:
         self.c_inc = 0.0
         self.count = 0                # samples until the next control tick
         self.min_c = 1.0              # diagnostics
+        self.aud = [[0.0] * 8 for _ in range(n)]
+        self.aud_active = False
         self._smooth_clear()
         self._load_coefs(first=True)
 
@@ -815,6 +830,19 @@ class Engine:
         c_tgt = 10.0 ** (-self.gr_db / 20.0)
         self.c_inc = (c_tgt - self.c_cur) / self.K
         self.c_tgt = c_tgt
+        # 2b) Delta's range filters: awake while the dry level is not exactly 1, or is on its way down
+        if self.cur[14] == 1.0 and not (self.ramping and self.tgt[14] != 1.0):
+            if self.aud_active:
+                self.aud = [[0.0] * 8 for _ in range(self.nch)]
+                self.aud_active = False
+        else:
+            lo = 2.0 ** self.s_lo.b
+            hi = max(2.0 ** self.s_hi.b, MIN_RATIO * lo)
+            top = AUD_TOP_RATIO * self.sr
+            self.aud_active = True
+            self.aud_g_hp = float(np.float32(math.tan(math.pi * min(AUD_LOW_RATIO * lo, top) / self.sr)))
+            self.aud_g_lp = float(np.float32(math.tan(math.pi * min(AUD_HIGH_RATIO * hi, top) / self.sr)))
+            self.aud_t = float(np.float32(self.s_t.b))
         # 3) smooth: awake while its depth is not exactly zero, or is on its way up from zero
         active = self.cur[15] != 0.0 or (self.ramping and self.tgt[15] != 0.0)
         if not active:
@@ -939,7 +967,34 @@ class Engine:
                 self.wx1[ch] = heard
                 self.wy1[ch] = wv
                 psum += wv * wv
-                y = r32((dry * xi + mix * c * air) * og)
+                air_out = air
+                if self.aud_active:
+                    # Delta: as the dry signal fades out, what is added is heard more and more
+                    # through the range filters; in full Delta, only through them
+                    st = self.aud[ch]
+                    v = air
+                    for q in range(2):                      # 4th-order Butterworth high-pass
+                        g = self.aud_g_hp
+                        a1c = 1.0 / (1.0 + g * (g + AUD_K[q]))
+                        v3 = v - st[2 * q + 1]
+                        v1 = r32(a1c * st[2 * q] + g * a1c * v3)
+                        v2 = r32(st[2 * q + 1] + g * v1)
+                        st[2 * q] = r32(2.0 * v1 - st[2 * q])
+                        st[2 * q + 1] = r32(2.0 * v2 - st[2 * q + 1])
+                        v = r32(v - AUD_K[q] * v1 - v2)
+                    high_passed = v
+                    for q in range(2):                      # 4th-order Butterworth low-pass
+                        g = self.aud_g_lp
+                        a1c = 1.0 / (1.0 + g * (g + AUD_K[q]))
+                        v3 = v - st[4 + 2 * q + 1]
+                        v1 = r32(a1c * st[4 + 2 * q] + g * a1c * v3)
+                        v2 = r32(st[4 + 2 * q + 1] + g * v1)
+                        st[4 + 2 * q] = r32(2.0 * v1 - st[4 + 2 * q])
+                        st[4 + 2 * q + 1] = r32(2.0 * v2 - st[4 + 2 * q + 1])
+                        v = v2
+                    in_range = r32(high_passed + self.aud_t * (v - high_passed))
+                    air_out = r32(air + (1.0 - dry) * (in_range - air))
+                y = r32((dry * xi + mix * c * air_out) * og)
                 if bm >= 1.0:
                     y = xi                      # fully bypassed: bit-exact dry
                 elif bm > 0.0:
@@ -1065,7 +1120,7 @@ def process(x, sr, params, engine_path=False, return_info=False):
     mono = (x.ndim == 1)
     if mono:
         x = x[None, :]
-    if engine_path or params.get('bypass', False):
+    if engine_path or params.get('bypass', False) or params.get('delta', False):   # Delta's range filters live in the Engine
         eng = Engine(sr, x.shape[0])
         eng.set_params(params, snap=True)
         y = eng.process_block(x)

@@ -144,6 +144,16 @@ namespace
     constexpr int numSections = 3;
     constexpr int mixIndex    = 4 * numSections;         // g, k, alpha, beta for each section,
     constexpr int gainIndex   = mixIndex + 1;            // then the mix, the output gain,
+    // Delta: what is heard is kept to the range. The difference between output and input
+    // also holds the small phase turn every equaliser gives the frequencies around its
+    // band, which is not a lift and is not heard in the output; steep filters just outside
+    // the range take it out of what Delta plays.
+    constexpr double auditionLowRatio  = 0.75;    // high-pass at this x the low edge
+    constexpr double auditionHighRatio = 1.33;    // low-pass at this x the high edge (closed band)
+    constexpr double auditionTopRatio  = 0.45;    // neither goes above this x the sample rate
+    constexpr float  auditionK[2] = { 1.8477590650225735f, 0.7653668647301796f };   // 4th-order Butterworth
+    constexpr int    auditionStates = 8;          // two high-pass and two low-pass sections
+
     constexpr int dryIndex    = gainIndex + 1;           // the level of the dry signal
     constexpr int depthIndex  = dryIndex + 1;            // and the depth of Smooth
     constexpr int numCoefs    = depthIndex + 1;
@@ -589,6 +599,8 @@ struct Engine::Impl
         bodyState2.assign (perChannel, 0.0f);
         bodyEnergy.assign (perChannel, 0.0f);
 
+        auditionState.assign (perChannel * auditionStates, 0.0f);
+
         setTargets ({});
         reset();
     }
@@ -681,6 +693,13 @@ private:
         levelCurrent = levelTarget = 1.0f;
         levelStep = 0.0f;
         clearSmooth();
+        clearAudition();
+    }
+
+    void clearAudition() noexcept
+    {
+        std::fill (auditionState.begin(), auditionState.end(), 0.0f);
+        auditioning = false;
     }
 
     /** Smooth as it is before it has heard anything. */
@@ -866,7 +885,7 @@ private:
         for (int b = 0; b < numBands; ++b)
             healthy = healthy && std::isfinite (bandLevel[b]) && std::isfinite (withheld[b]) && std::isfinite (bandWeight[b]);
 
-        for (auto* states : { &state1, &state2, &weightIn, &weightOut,
+        for (auto* states : { &state1, &state2, &weightIn, &weightOut, &auditionState,
                               &bandState1, &bandState2, &bandEnergy, &bodyState1, &bodyState2, &bodyEnergy })
         {
             for (auto& s : *states)
@@ -928,6 +947,25 @@ private:
 
         levelTarget = static_cast<float> (std::pow (10.0, -reductionDb / 20.0));
         levelStep = (levelTarget - levelCurrent) / static_cast<float> (ticksEvery);
+
+        // Delta is heard through the range filters while the dry level is not exactly 1, or
+        // is on its way down from 1. Otherwise they hold no state.
+        if (same (current[dryIndex], 1.0f) && ! (ramping && ! same (target[dryIndex], 1.0f)))
+        {
+            if (auditioning)
+                clearAudition();
+        }
+        else
+        {
+            const auto low = std::min (std::exp2 (lowLog2.b), lowMaxHz * rangeScale);
+            const auto high = std::max (std::min (std::exp2 (highLog2.b), highMaxHz * rangeScale), minEdgeRatio * low);
+            const auto top = auditionTopRatio * sampleRate;
+
+            auditioning = true;
+            auditionHighPassG = static_cast<float> (std::tan (pi * std::min (auditionLowRatio * low, top) / sampleRate));
+            auditionLowPassG = static_cast<float> (std::tan (pi * std::min (auditionHighRatio * high, top) / sampleRate));
+            auditionClosed = static_cast<float> (closed.b);
+        }
 
         // Smooth is awake while its depth is not exactly zero, or is on its way up from zero.
         // Asleep, it holds no state: the next time it wakes it starts as a new engine would.
@@ -1204,16 +1242,64 @@ private:
             if (fullyBypassed)
                 continue;   // the input is already in place
 
+            // Delta's range filters: two high-pass sections, then two low-pass sections.
+            auto* audition = auditionState.data() + static_cast<size_t> (channel) * auditionStates;
+            float highPassC1[2] = {}, lowPassC1[2] = {};
+
+            if (auditioning)
+            {
+                for (int q = 0; q < 2; ++q)
+                {
+                    highPassC1[q] = 1.0f / (1.0f + auditionHighPassG * (auditionHighPassG + auditionK[q]));
+                    lowPassC1[q] = 1.0f / (1.0f + auditionLowPassG * (auditionLowPassG + auditionK[q]));
+                }
+            }
+
             for (size_t j = 0; j < count; ++j)
             {
                 const auto mixNow = ramping ? ramp[static_cast<size_t> (mixIndex) * perTick + j] : current[mixIndex];
                 const auto gainNow = ramping ? ramp[static_cast<size_t> (gainIndex) * perTick + j] : current[gainIndex];
                 const auto dryNow = ramping ? ramp[static_cast<size_t> (dryIndex) * perTick + j] : current[dryIndex];
+                auto addedNow = added[j];
+
+                if (auditioning)
+                {
+                    // As the dry signal fades out, what is added is heard more and more
+                    // through the range filters; in full Delta, only through them.
+                    auto v = addedNow;
+
+                    for (int q = 0; q < 2; ++q)
+                    {
+                        auto* state = audition + 2 * q;
+                        const auto v3 = v - state[1];
+                        const auto v1 = highPassC1[q] * state[0] + auditionHighPassG * highPassC1[q] * v3;
+                        const auto v2 = state[1] + auditionHighPassG * v1;
+                        state[0] = 2.0f * v1 - state[0];
+                        state[1] = 2.0f * v2 - state[1];
+                        v = v - auditionK[q] * v1 - v2;
+                    }
+
+                    const auto highPassed = v;
+
+                    for (int q = 0; q < 2; ++q)
+                    {
+                        auto* state = audition + 4 + 2 * q;
+                        const auto v3 = v - state[1];
+                        const auto v1 = lowPassC1[q] * state[0] + auditionLowPassG * lowPassC1[q] * v3;
+                        const auto v2 = state[1] + auditionLowPassG * v1;
+                        state[0] = 2.0f * v1 - state[0];
+                        state[1] = 2.0f * v2 - state[1];
+                        v = v2;
+                    }
+
+                    const auto inRange = highPassed + auditionClosed * (v - highPassed);
+                    addedNow += (1.0f - dryNow) * (inRange - addedNow);
+                }
 
                 // The added signal is written first. Where the compiler fuses a multiply into
                 // this sum (clang does on ARM) it then takes that one, and dry * x is left
                 // exact: x itself while dry is 1.
-                auto y = (mixNow * levelGain[j] * added[j] + dryNow * x[j]) * gainNow;
+                auto y = (mixNow * levelGain[j] * addedNow + dryNow * x[j]) * gainNow;
 
                 if (fading)
                 {
@@ -1325,6 +1411,11 @@ private:
     float levelCurrent = 1.0f, levelTarget = 1.0f, levelStep = 0.0f;
 
     double bypassPosition = 0.0, bypassTarget = 0.0, bypassStep = 0.0;
+
+    // Delta's range filters
+    std::vector<float> auditionState;
+    float auditionHighPassG = 0.0f, auditionLowPassG = 0.0f, auditionClosed = 0.0f;
+    bool auditioning = false;
 
     // Smooth: the bank (per band: g, 1 / (1 + g (g + k)), g times that, and the two outputs'
     // coefficients), its state for every channel, and the body filter
