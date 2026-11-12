@@ -434,11 +434,13 @@ CREME_TEST (smoothNeverAllocatesWhileProcessing)
 
     CHECK_MSG (allocations == 0, allocations << " allocations in setParams(), process() and reset()");
 
-    // The counter itself works.
+    // The counter itself works. The pointer is volatile so that the compiler cannot decide
+    // the allocation is not needed and leave it out (clang does).
     countingAllocations = true;
-    { std::vector<float> something (64); (void) something; }
+    std::vector<float>* volatile something = new std::vector<float> (64);
     countingAllocations = false;
     CHECK (allocationCount > allocations);
+    delete something;
     allocationCount = 0;
 }
 
@@ -1405,15 +1407,13 @@ CREME_TEST (smoothIsLinkedAcrossChannels)
     CHECK_GREATER (*std::min_element (alone.begin(), alone.end()), -0.1);
 
     // Left and right are interchangeable: the harsh band on the right instead gives the
-    // mirror image, sample for sample.
+    // mirror image. (To the last bit where the compiler adds the channels' powers in plain
+    // arithmetic; within rounding where it fuses a multiply into the sum, as on ARM.)
     const auto mirrored = added (pink, both, true);
-    int different = 0;
+    const auto difference = std::max (test::largestDifference (mirrored, 1, on, 0),
+                                      test::largestDifference (mirrored, 0, on, 1));
 
-    for (int i = 0; i < size; ++i)
-        if (! juce::exactlyEqual (mirrored.getSample (1, i), on.getSample (0, i)) || ! juce::exactlyEqual (mirrored.getSample (0, i), on.getSample (1, i)))
-            ++different;
-
-    CHECK_MSG (different == 0, different << " samples differ when left and right are exchanged");
+    CHECK_MSG (difference < 1.0e-6, "left and right exchanged differ by " << difference);
 }
 
 //==============================================================================
