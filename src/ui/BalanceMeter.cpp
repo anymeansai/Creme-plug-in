@@ -39,7 +39,7 @@ namespace
 
     constexpr double announceInterval = 500.0;  // milliseconds; screen readers are told of a new value at most this often
 
-    const char* const explanation = "How bright the air you add is against a balanced, pink-noise-like top for this track";
+    const char* const explanation = "How bright the range you lift is against a balanced, pink-noise-like top for this track";
 
     float clamp01 (float x) noexcept            { return juce::jlimit (0.0f, 1.0f, x); }
     float smoothstep (float x) noexcept         { x = clamp01 (x); return x * x * (3.0f - 2.0f * x); }
@@ -102,7 +102,7 @@ BalanceMeter::BalanceMeter (Skin& skinToUse, MeterSource* meterSource)
 {
     setTitle ("Balance");
     setDescription (juce::String (explanation) + ".");       // what it shows; the help says what to do with it
-    setHelpText ("Stop adding air when it reads balanced; past it the top is getting harsh.");
+    setHelpText (juce::String::fromUTF8 ("Stop turning Cr\xc3\xa8me up when it reads balanced; past it the top is getting harsh."));
 
     updateTexts();
     announcedText = valueText;
@@ -268,7 +268,7 @@ void BalanceMeter::updateTexts()
         switch (state)
         {
             case State::dull:
-                newValue = "Room to add air: " + amount + " under balanced";
+                newValue = "Room for more: " + amount + " under balanced";
                 newTooltip = juce::String (explanation) + ": " + amount + " under, room to add more.";
                 break;
 

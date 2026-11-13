@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Creme -- "mastering-grade transparency" DSP prototype  (design: transparent)
-============================================================================
+Creme -- the parallel crushed top, done inside one instance: reference implementation
+=====================================================================================
 
 Self-contained reference implementation (numpy + scipy only).
 
@@ -15,25 +15,36 @@ Self-contained reference implementation (numpy + scipy only).
 
 LATENCY: 0 samples at every sample rate (LATENCY_SAMPLES).  The dry path needs no delay.
 
+The technique.  A mastering engineer's "parallel top": send the track to a parallel bus, cut its lows and mids so
+only the top is left, crush that with a very fast limiter so that its spikes are flattened, and blend it in under
+the untouched dry track.  Done naively in the digital domain it has three problems: the band-passed copy, summed
+with the dry signal, cancels it around the band's edges (its phase there is far from the dry signal's); the fast
+gain movement of the limiter spreads energy that folds back (aliases); and a linear-phase filter or a look-ahead
+limiter rings before every transient (and adds latency).  Here the copy is what a minimum-phase shelf adds to the
+input, the limiter's gain is worked out from an alias-free envelope and kept smooth, and nothing looks ahead.
+
 The chain (zero latency, minimum phase, everything in parallel with the dry signal):
 
-    air   = S3(S2(S1(x))) - x          three analog-matched ("decramped") TPT-SVF sections,
-                                        each computed in delta form (y = x + alpha*hp + beta*bp),
-                                        so `air` is exactly 0 at Creme = 0 and never formed by
-                                        subtracting two nearly equal signals
-    c     = leveller(air)               slow, channel-linked, feed-forward soft 2:1 "air leveller"
-                                        acting on the ADDED signal only (c = 1 below its knee,
-                                        0.5 <= c <= 1 always)
-    air_s = air - depth * sum_k w_k * BP_k(air)
-                                        "Smooth": a bank of band-passes on the added signal; each
-                                        band's share is withheld by w_k (0..1) where the input is
-                                        harsh at that moment (see SMOOTH below).  depth = 1 with
-                                        Smooth on, 0 with it off (smoothed like mix); at depth = 0
-                                        the bank is not run and air_s is air, bit for bit
-    y     = (dry * x + mix * c * air_s) * outGain
-                                        dry = 1 normally, 0 in Delta mode (only the added signal is
-                                        heard); smoothed like mix and outGain, so Delta switches
-                                        without a click.  With dry = 1 this is (x + mix*c*air)*outGain
+    air   = S3(S2(S1(x))) - x          the band: three analog-matched ("decramped") TPT-SVF sections, each
+                                        computed in delta form (y = x + alpha*hp + beta*bp), so `air` is exactly
+                                        0 at Creme = 0 and never formed by subtracting two nearly equal signals.
+                                        x + air is a clean minimum-phase shelf: for a steady signal it never
+                                        cancels the dry signal (the measured worst case: 0.000 dB below the input)
+    q     = SH_GAIN * creme * sheen(x)
+    air   = air + (S3(S2(S1(q))) - q)  the sheen (see SHEEN) through its own copy of the lift
+    air   = shared * (air + sum_k w_k BP_k(air))
+                                        Smooth (see SMOOTH): its plain gain and the bank's band cuts; with Smooth off
+                                        shared is 1 and the w_k are 0
+    c     = makeup * crush             the crush's gain (see THE CRUSH): one gain for all the channels and all
+                                        frequencies
+    air   = air - (1 - c) HP(air)      applied so that what it takes away is high-passed (2nd-order Butterworth at
+                                        CRUSH_HIGH_PASS_RATIO x the low edge): the lift's skirt under the range adds
+                                        a little phase and next to no level there, and taking part of it away would
+                                        leave that phase without the lift (the output a little under the input)
+    y     = (dry * x + mix * air) * outGain
+                                        dry = 1 normally, 0 in Delta mode (only the added signal is heard, through
+                                        steep range filters: the crushed band alone, like soloing the parallel bus);
+                                        smoothed like mix and outGain, so Delta switches without a click
     out   = raised-cosine bypass crossfade (15 ms) between y and x (bypass wins over Delta)
 
 S1            : 2nd-order Butterworth high shelf, gain G*(1-t) dB, midpoint at lowHz
@@ -48,141 +59,72 @@ towards the impulse-invariant pole positions, then factored in closed form strai
 trapezoidal state-variable (TPT-SVF) coefficients.  The SVF stays well behaved when its
 coefficients are modulated; all coefficients are interpolated per sample between control ticks.
 
-SMOOTH.  A bank of twelve band-passes on the added signal, a third of an octave apart and about
-half an octave wide (Q = 3): ten from 2 kHz to 16 kHz that can withhold, and a "listener" at each
-end (1.6 kHz and 19.8 kHz) that is only ever a neighbour.  A band centred above 0.45 x the sample
-rate is switched off.  Each band is ONE TPT-SVF with two outputs (see BandPass):
+THE CRUSH (CrushDesign, Engine._crush_sample; constants CRUSH_*).  The parallel bus's limiter.  It listens to the
+band (air before the sheen, divided by what a pink balance of unit level leaves in what the lift adds,
+SmoothDesign.pink_added, so that a move of the knob or of the range is not heard as a change of the music: on a pink
+balance it changes nothing), the mean over the channels (stereo-linked), every sample:
+
+    p        the band's power: the square of its analytic signal, a^2 + b^2, (a, b) a 90-degree pair of all-pass
+             chains (CRUSH_SPLIT_*).  A smooth envelope without the ripple at twice the frequency that squaring a
+             real signal has, so working it out at the sample rate folds nothing back
+    quick    p through two one-poles of half of CRUSH_AVERAGE_BAND periods of the range's equivalent bandwidth for a
+             pink spectrum, (ln(top/low))^2 / (1/low - 1/top) (0.35 ms in all for 4 to 16 kHz: a narrower band needs
+             longer to show its level, and rings that long anyway); then up in CRUSH_ATTACK, down in CRUSH_RELEASE
+    steady   p through two one-poles of CRUSH_STEADY;  long: steady through one of CRUSH_LONG
+    recent   follows steady down in CRUSH_FALL; up in CRUSH_RISE_LOUD while steady is at or over long, in
+             CRUSH_RISE_QUIET while it is CRUSH_QUIET of long or less (a smooth step between): the onset of a loud
+             event (a hit, a hard "s") stays over it for a while, a quiet one (a breath, a tail, the room) does not.
+             After a reset, and when the knob comes up from 0, it follows the quick average up at once for
+             CRUSH_ACQUIRE: a start, not a hit.  While the range moves (and for CRUSH_ACQUIRE after), it rises in
+             CRUSH_RISE_QUIET whatever the long-term level: the band has changed, not the music, and a hit during
+             the move is still crushed (a range move changes the band of a track that is not pink-balanced).  A
+             move of the knob alone changes next to nothing the crush hears, so the crush works on while the knob
+             moves or is automated
+    gain     over = 10 log10(quick / (recent + CRUSH_FLOOR)) - CRUSH_THRESHOLD_DB, through a CRUSH_KNEE_DB soft
+             knee, all of it taken off (a limiter), at most CRUSH_MOST_DB; then two one-poles of CRUSH_GAIN_TAU
+    makeup   CRUSH_MAKEUP_DB: what steady pink noise loses on its own peaks, given back
+
+Every quantity is a ratio of levels of the band, so the playback level makes no difference; a steady tone (whose
+analytic envelope is flat) is never touched; every per-sample path is smooth (no instant attack, no threshold
+that steps at the control rate), so nothing non-harmonic appears in the gain and nothing folds back: no
+oversampling is needed (the gain's own aliases, measured on a gated 12 kHz tone and a burst train whose periods
+fall between samples, are 83 dB or more under the signal in the range).  The constants were set by measurement
+on the engine (this reference agrees with it to float precision): on a drum loop at Creme 50 %, 4-16 kHz, the
+peak level in the range rises by 1.2 to 1.4 dB over the dry signal (by 4.9 dB with the plain lift) while the
+decays get 77 % of the plain lift in dB; a synthetic voice's "s" sounds get 9.5 dB less added energy than with
+the plain lift, its breath the plain lift; pink noise gets the nominal curve within 0.05 dB.
+
+What was there before and is not any more: a slow, channel-linked "air leveller" on the added signal (its
+threshold was absolute, so the lift depended on the playback level, and on a drum loop it took the lift off the
+tails: 45 % of the nominal lift there, while the peaks still rose by 3.7 dB) and the "density" (per-band amounts:
+quiet air up to +3 dB, loud peaks and bright bands up to -6 dB), which the crush replaces with one gain that does
+what the parallel technique does, and nothing that changes the knob's curve on steady material.
+
+SMOOTH (BankControl; constants SC_*).  A bank of twelve band-passes on the added signal, a third of an octave apart
+and about half an octave wide (Q = 3): ten from 2 kHz to 16 kHz, and a "listener" at each end (1.6 kHz and
+19.8 kHz).  A band centred above 0.45 x the sample rate is switched off.  Each band is ONE TPT-SVF with two outputs
+(see BandPass):
 
     held    k * bandpass: unity gain and zero phase on the band's centre at every sample rate,
             so 1 - w * held is the classic minimum-phase cut, exact on the centre
     heard   beta * bandpass + alpha * highpass, fitted so that its magnitude follows the analog
-            band-pass: what the detector listens to
+            band-pass: what the detector hears
 
-Once per control tick (SmoothControl.tick):
-
-    level_k       = mean square of heard_k over the tick and over the channels (so the stage is
-                    channel-linked), divided by what the lift as it stands does to a pink
-                    spectrum in that band (SmoothDesign.lift): a band level of the INPUT, the
-                    same number for a pink input whatever the amount and the range; smoothed
-                    (one pole, 20 ms).  The body is the same for a wide band-pass around 800 Hz
-                    on x; it follows its level up at once and falls slowly (1.5 s).
-    prominence_k  = level_k over the mean (in dB) of the levels two bands below and two above:
-                    a piercing peak or resonance, whatever the spectral tilt
-    brightness_k  = level_k over the body, 0 dB for a pink spectrum: the whole top already loud
-    wanted_k      = most_k * (1 - (1 - knee(prominence_k, 1.2, 3.3 dB))
-                                 * (1 - 0.75 * knee(brightness_k, 2, 12 dB)))
-                    most_k is 0.95, less where the added signal is out of phase with the dry one
-                    (around the edges of the range): there a deep cut in what is added would push
-                    the output below the dry signal next to the band
-    depth_k       = wanted_k, smoothed: up in 5 ms, down in 40 ms
-    w_k           = depth_k^2 / sum_j overlap_kj depth_j     neighbouring bands overlap; this keeps
-                    what is withheld on each centre at depth_k for one band alone, for equal
-                    neighbours and for all bands alike
-
-Every level has a small floor added before it is compared with another (SM_FLOOR), so silence
-and what is next to it read 0 dB on both counts and nothing is withheld.  Both measures are
-ratios: scaling the input changes nothing.  w_k is interpolated per sample between ticks, and
-
-    air_s = air - depth * sum_k w_k * held_k(air)
-
-The leveller listens to air, not to air_s (SM_LEVELLER_HEARS_SMOOTHED = False).  Measured on pink
-noise with a harsh band at 4.5 kHz, -40 to 0 dBFS: listening to air, the leveller's gain is the
-same with Smooth on and off at every level and what Smooth withholds does not change with the
-level (0.01 dB); listening to air_s, the leveller hands back up to 2.1 dB of what Smooth had just
-withheld, to every band alike (the lift an octave and more from the harsh band rises by up to
-1.8 dB), and what is withheld changes by 2 dB with the level.
-
-Two code paths produce the same result:
-  * Engine.process_block()  -- the real-time algorithm, sample by sample, with parameter
-                               smoothing and per-sample coefficient interpolation
-  * process()               -- uses the Engine for anything time-varying (or engine_path=True),
-                               and an equivalent vectorised path (scipy lfilter) when all
-                               parameters are static (agreement ~1e-13, see measure.py), Smooth
-                               included when it is on from the start: its detector runs tick by
-                               tick on vectorised band signals (_smooth_static)
-
-creme_kernel.cpp next to this file is the same algorithm in C++17 / float32 (no JUCE), used for
-the CPU figures and cross-checked against this prototype in measure.py (T14).
-
-CREAM (density and sheen).  With the module-level switch CREAM = True (and CREAM_AMOUNT > 0) two
-things are added to the chain above; with CREAM = False every function here does what it did before,
-bit for bit (with one correction that is not part of the stage: below about 35.6 kHz the leveller's weighting
-filter is matched at 0.45 x the sample rate instead of at 16 kHz, as the plug-in's engine has always done, so
-the reference before the stage differs from this one at 8 - 32 kHz sample rates only).  Both act on the ADDED signal only, need no new control, and are exactly nothing at
-Creme = 0.  The chain becomes (src/dsp/CremeEngine.cpp is the same chain in the plug-in; its notes give
-every constant and why):
-
-    air0  = S3(S2(S1(x))) - x           the lift of the input, as before; the leveller hears this (exactly as before)
-    c     = leveller(air0)              as before
-    q     = SH_GAIN * creme * sheen(x) / c
-                                        second harmonics of the octave below the range (see SHEEN), scaled by the
-                                        amount and divided by the leveller's gain (so the leveller does not move it)
-    air   = air0 + (S3(S2(S1(q))) - q)  the sheen through its own copy of the lift: the lift's curve, range and
-                                        amount, and 0 at Creme = 0 (the lift is linear: this is S(x+q) - (x+q))
-    air_c = common * (air + sum_k w_k * BP_k(air))
-                                        the bank is always on.  common and w_k carry the DENSITY and, with Smooth
-                                        on, what Smooth withholds (Smooth acts on the sheen too)
-    y     = (dry * x + mix * c * air_c) * outGain          and bypass, Delta, as before
-
-SHEEN (SheenDesign, sheen_static, Engine._sheen_sample).  The input goes through a band-pass (4th-order
-Butterworth high-pass at 0.45 x the low edge, 2nd-order low-pass at the low edge or 10 kHz), then, below
-80 kHz sample rate, to twice the rate (elliptic half-band all-pass pair); two all-pass chains turn it into
-a pair (a, b) 90 degrees apart (300 Hz .. 20 kHz), i.e. the analytic signal z = a + jb; then
-
-    e2[n] = max(a^2 + b^2, keep * e2[n-1])      squared envelope: up at once, down in 100 ms
-    y     = (a^2 - b^2) / sqrt(e2 + floor^2)    = |z| cos(2 arg z) * |z| / envelope
-
-back to the sample rate (the same half-band pair).  Squaring the analytic signal gives sum frequencies only:
-a sine becomes its second harmonic and nothing else (no third, no DC), two tones give 2 f1, f1 + f2 and 2 f2
-and no difference tone; dividing by the envelope makes the ratio the same at any level; the doubled rate keeps
-every product below the generator's Nyquist, so nothing aliases.
-
-DENSITY (CreamControl).  Once per control tick, from the bank's band powers (Smooth's detectors, always
-running now) and the body filter, all levels referred to the input and in dB:
-
-    L_k     the band's level: the largest of its quick level (two poles, 18 / f_k s), its 20 ms level and the
-            50 ms levels of the bands around it less 2 dB per band of distance (spill)
-    Q_k     the quick level alone;  O_k its own usual level: a one-second average of Q_k in dB (faster once Q_k
-            has stayed 8 dB over it for 150 ms; follows Q_k up at once for 30 ms after silence or after the band
-            was outside the lift);  M_k its 20 ms level;  T_k its programme level (M_k, up at once, down in 1.5 s)
-    P, N    the body: the programme (up at once, down in 1.5 s) and what sounds now (20 ms)
-    loud    = knee(Q_k - O_k, 8, 14) * (1 - knee(P - Q_k, 15, 25))      a peak against the band's own level
-    down    = max(6/11 knee(L_k - P, 1, 9), 4.5/11 loud)                 steadily bright, or a loud peak
-    dark    = knee(N - L_k, 0, 10) * (1 - loud)
-    exposed = knee(L_k - N, 6, 12) * knee(P - L_k, 6, 16) * knee((P - N) - (T_k - M_k), 3, 9) * (1 - loud) * recent
-    up      = max(dark, exposed) * (1 - knee(P - Q_k, 30, 42))           (noise guard)
-    conf    = 1 - knee(T_k - P, 8, 18)                                   little body: stand down to nominal
-    wanted  = 1 + conf * (3/11 up - down)       m_k follows it: down in 1 ms; up in 60 ms, after an 8 ms hold
-    gain_k  = (10^(G m_k / 20) - 1) / (10^(G / 20) - 1),  G = 11 dB * creme
-    common  = sum_k S_k gain_k / sum_k S_k      S_k: the power added in band k lately (300 ms)
-    e_k     = gain_k / common * kept_k / shared - 1
-                                        above 0: at most 0.4, times (most_k / 0.95)^2;  below: >= -most_k
-    w_k     = e_k |e_k| / sum_j overlap_kj |e_j|
-                                        with Smooth off kept_k = shared = 1: the density alone, to the bit
-
-"recent" is 1 until the body has been away (N more than 6 dB under P) for 1 s and 0 after 2 s.  A pink
-input reads 0 dB on every comparison: m = 1, nothing changes.  Every measure is a ratio (the floor SM_FLOOR
-aside), so the level does not matter.  A design review added O_k, loud, T_k / conf, the 300 ms weights, the
-input-referred spill, the acquisition, and the sheen's routing and amount.  The verification of the port
-added the third factor of exposed (DN_FELL_LO / _HI): a top-only moment is one where the body has fallen
-further from its programme level than the band has from its own.  A breath or a tail drops the body and not
-the top; a fade drops both alike, and without this factor the top of a bright track fading out read as
-exposed detail and got up to 1.8 dB more than nominal (K7).
-
-SMOOTH WITH THE CREAM STAGE (CreamControl._smooth_law and the end of CreamControl.tick; constants SC_*).  The
-plug-in's Smooth: Creme does not add to what is already bright or harsh, judged against the rest of the track,
-and a dull top keeps its lift.  Every control tick each band k from 2 kHz up to the top listener (which
-withholds too: an open top lifts everything above the bank) gets a part W_k of its lift (as the density leaves
-it) to withhold, the largest of:
+Once per control tick the band powers (mean over the tick and the channels) are divided by what the lift as it
+stands does to a pink spectrum in that band (SmoothDesign.lift): band levels of the INPUT (the bank hears what is
+added before the crush).  The body is a wide band-pass around 800 Hz on x.  Every band also has a quick level and
+its own usual level (QUICK_*, OWN_*).  Creme does not add to what is already bright or harsh, judged against the
+rest of the track; a dull top keeps its lift.  Every control tick each band k from 2 kHz up to the top listener
+gets a part W_k of its lift to withhold, the largest of:
 
     ceiling   C_k (the band over SC_CEILING_TAU) against the balance B (the body over SC_CEILING_TAU, or over
               SM_BODY_REL when that is more: a breath is not judged against a body that has just gone).
               With a fraction v of what is added kept, the band's power goes up by 1 + 2 v g re(a) + v^2 g^2 |a|^2
               (a: what the lift adds, averaged over the band for a pink spectrum, SmoothDesign.lift;
-              g = gain_k * mix * leveller gain: the ceiling is on what is heard); v is the largest that leaves the
-              band at most SC_CEILING_DB over B.  The slow levels count a burst only SC_STEADY_DB over the band's
-              own usual level O_k (the density's); the same rule on the quick level Q_k, SC_QUICK_MARGIN higher,
-              catches a sudden bright section
+              g = mix x the crush's gain on the power added lately: the ceiling is on what is heard); v is the
+              largest that leaves the band at most SC_CEILING_DB over B.  The slow levels count a burst only
+              SC_STEADY_DB over the band's own usual level; the same rule on the quick level, SC_QUICK_MARGIN
+              higher, catches a sudden bright section
     hiss      knee(Q_k - O_k, 4, 10) knee((Q_k - O_k) - (Q_j - O_j), 4, 8) (1 - knee(B - Q_k, 18, 26)), j the band
               SC_HISS_REACH places away that rose least: a hard "s" or a spitty transient (a drum hit lifts all
               bands alike), not a breath far under the balance
@@ -198,11 +140,28 @@ in SC_REL_TAU; kept_k = 1 - depth W_k.  What a broad stretch shares is one plain
     could_k = kept_k / (1 - SC_BROAD_CUT)                           (bands within SC_SHARED_FRACTION of the most
     shared  = min_k max_{|j-k| <= SC_BROAD_REACH} could_j           lifted one)
 
-so one or two bands (a resonance, an "s") are the bank's alone.  The bank takes the rest (e_k = min(gain_k / common,
-1.4) kept_k / shared - 1: at most SC_MOST of it, less out of phase) and gives back at most SC_MORE (times the phase
-factor; with Smooth on the density's own wish for more stays within its own 0.4).  With Smooth on, the weights move by the
-depth towards overlap^-1 e, which gives every band's centre exactly its share.  The engine also measures, for
-the interface, how much less is added in the range because of Smooth (CremeEngine.cpp; no part of the audio).
+so one or two bands (a resonance, an "s") are the bank's alone.  The bank takes the rest (e_k = kept_k / shared - 1:
+at most SC_MOST of it, less out of phase) and gives back at most SC_MORE (times the phase factor).  With Smooth on,
+the weights move by the depth towards overlap^-1 e, which gives every band's centre exactly its share.  The engine
+also measures, for the interface, how much less is added in the range because of Smooth (CremeEngine.cpp; no part
+of the audio).
+
+SHEEN (SheenDesign, sheen_static, Engine._sheen_sample).  The input goes through a band-pass (4th-order
+Butterworth high-pass at 0.45 x the low edge, 2nd-order low-pass at the low edge or 10 kHz), then, below
+80 kHz sample rate, to twice the rate (elliptic half-band all-pass pair); two all-pass chains turn it into
+a pair (a, b) 90 degrees apart (300 Hz .. 20 kHz), i.e. the analytic signal z = a + jb; then
+
+    e2[n] = max(a^2 + b^2, keep * e2[n-1])      squared envelope: up at once, down in 100 ms
+    y     = (a^2 - b^2) / sqrt(e2 + floor^2)    = |z| cos(2 arg z) * |z| / envelope
+
+back to the sample rate (the same half-band pair).  Squaring the analytic signal gives sum frequencies only:
+a sine becomes its second harmonic and nothing else (no third, no DC), two tones give 2 f1, f1 + f2 and 2 f2
+and no difference tone; dividing by the envelope makes the ratio the same at any level; the doubled rate keeps
+every product below the generator's Nyquist, so nothing aliases.  Its own copy of the lift keeps it to the range.
+
+Engine.process_block() is the real-time algorithm, sample by sample, with parameter smoothing and per-sample
+coefficient interpolation, in float32 when asked (dtype=np.float32) to follow src/dsp/CremeEngine.cpp to float
+precision; process() runs it.
 """
 import math
 import numpy as np
@@ -227,16 +186,36 @@ CTRL_HZ       = 1500.0      # control tick rate: K = round(sr / CTRL_HZ) samples
 SMOOTH_TAU    = 0.007       # each of the two cascaded one-pole parameter smoothers (s)
 BYPASS_MS     = 15.0        # bypass crossfade length
 
-# air leveller (acts on the added signal only)
-LEV_WEIGHT_HZ = 6000.0      # one-pole "ear" weighting low-pass in the side chain
-LEV_WEIGHT_FM = 16000.0     # frequency where the weighting filter is matched to analog
-LEV_RMS_TAU   = 0.001       # three cascaded one-poles on the mean square (s)
-LEV_THRESH_DB = -24.0       # dB re full-scale mean square 1.0 (weighted, added signal)
-LEV_KNEE_DB   = 12.0
-LEV_SLOPE     = 0.5         # dB of gain reduction per dB over threshold (2:1)
-LEV_MAX_DB    = 6.0         # gain reduction saturates smoothly at this value
-LEV_ATT_TAU   = 0.002       # attack of the gain-reduction smoother (s)
-LEV_REL_TAU   = 0.120       # release (s)
+# the crush: the parallel bus's limiter (see THE CRUSH in the header)
+CRUSH_THRESHOLD_DB = 3.7    # the quick level this far over the band's recent level is limited ...
+CRUSH_KNEE_DB      = 2.0    #   ... through a soft knee this wide (dB)
+CRUSH_MOST_DB      = 40.0   # the deepest the gain ever goes (dB)
+CRUSH_AVERAGE_BAND = 3.6    # the quick level: the band's power averaged (two one-poles of half this each) over this many
+                            #   periods of the range's equivalent bandwidth for a pink spectrum ...
+CRUSH_AVERAGE_MIN  = 1.0e-4 #   ... kept within these (s)
+CRUSH_AVERAGE_MAX  = 0.005
+CRUSH_ATTACK       = 5.0e-5 # the quick level follows that up with this ...
+CRUSH_RELEASE      = 0.012  #   ... and down with this (s)
+CRUSH_STEADY       = 0.002  # the steady level: two one-poles of this on the band's power (s) ...
+CRUSH_RISE_LOUD    = 0.360  # the recent level follows it up with this while the band is at or over its long-term level,
+CRUSH_RISE_QUIET   = 0.020  #   with this when it is CRUSH_QUIET of it or less (a smooth step in between) (s) ...
+CRUSH_QUIET        = 0.25
+CRUSH_FALL         = 0.030  #   ... and down with this (s)
+CRUSH_LONG         = 1.0    # the band's long-term level: one pole on the steady level (s)
+CRUSH_ACQUIRE      = 0.030  # after a reset, and when the knob comes up from 0, the recent level follows the band (its
+                            #   averaged power) up at once for this long (s): a start, not a hit; while the range moves,
+                            #   and this long after, it rises in CRUSH_RISE_QUIET
+CRUSH_GAIN_TAU     = 8.0e-5 # the gain goes through two one-poles of this (s)
+CRUSH_MAKEUP_DB    = 0.045  # what steady pink noise loses on its own peaks, given back (measured)
+CRUSH_FLOOR        = 1.0e-10    # added to the recent level, in the band's units: nothing is limited near silence
+CRUSH_SPAN_LEAST   = 1.0e-6     # what the lift adds on its plateau, at least, for the crush to listen
+CRUSH_PINK_LEAST   = 1.0e-20    # ... and what a pink balance of unit level leaves in what it adds
+CRUSH_TOP_HZ       = 20000.0    # the top of the range for the equivalent bandwidth (or 0.45 x the sample rate)
+CRUSH_SPLIT_N      = 5          # the band's 90-degree pair: 2 * this + 1 first-order all-pass sections, ...
+CRUSH_SPLIT_LO     = 300.0      #   ... accurate from here (or 0.05 x the sample rate) ...
+CRUSH_SPLIT_HI     = 20000.0    #   ... to here (or 0.45 x the sample rate)
+CRUSH_HIGH_PASS_RATIO = 0.18    # what the crush takes away is high-passed (2nd-order Butterworth) at this x the low edge:
+                                #   the lift's skirt under the range is left alone
 
 # Smooth: withholds the lift where the input is harsh (acts on the added signal only)
 SM_BANDS      = 12          # band-pass filters on the added signal: ten that can withhold, a third
@@ -265,32 +244,22 @@ SM_BODY_REL   = 1.5         # the body follows that level up at once and falls s
 SM_FLOOR      = 4.0e-9      # noise-floor guard, added to every level before it is compared with another:
                             #   -84 dB re a full-scale square wave, about where a pink input of -75 dBFS sits
 DB_PER_NEPER  = 10.0 / math.log(10.0)     # levels are powers: dB = DB_PER_NEPER * ln(power)
-SM_PROM_LO    = 1.2         # prominence (dB over the local envelope) where withholding starts ...
-SM_PROM_HI    = 3.3         #   ... and where it is complete
-SM_BRIGHT_LO  = 2.0         # brightness (dB over a pink spectrum with the same body) where it starts ...
-SM_BRIGHT_HI  = 12.0        #   ... and where it reaches SM_BRIGHT_MAX
-SM_BRIGHT_MAX = 0.75        # brightness alone withholds at most this fraction of SM_MAX
-SM_MAX        = 0.95        # the largest fraction of the lift that is ever withheld; less where the
-                            #   added signal is out of phase with the dry one (see SmoothDesign.lift)
+SM_MAX        = 0.95        # what is added on a band's centre over what the bank may take from it there: the phase
+                            #   factor of what it may give (see SmoothDesign.lift)
 SM_PHASE_MARGIN = 1.5       # safety factor on the out-of-phase part when that limit is worked out
-SM_ATT_TAU    = 0.005       # the withheld amount rises quickly ... (s)
-SM_REL_TAU    = 0.040       #   ... and falls more slowly (s)
-SM_LEVELLER_HEARS_SMOOTHED = False   # the leveller's detector listens to air, not to air_s (see SMOOTH
-                                     #   above; True is only there to measure the alternative)
 
-# Smooth with the cream stage (the plug-in's Smooth; the SM_ constants above are its law on the engine before
-# the stage, CREAM = False).  See SMOOTH WITH THE CREAM STAGE in the header.  Levels in dB, referred to the
-# input and to a pink spectrum through the body, as above.
+# Smooth's law (see SMOOTH in the header).  Levels in dB, referred to the input and to a pink spectrum through the
+# body, as above.
 SC_CEILING_DB   = 0.75      # the pink ceiling: what is added may take a band this far over the pink balance, no
                             #   further (measured: bands land within +1.5 dB of the balance)
 SC_CEILING_TAU  = 0.300     # judged on the band and the body over this long (s; the meter's time constant) ...
-SC_QUICK_MARGIN = 7.5       #   ... and on the band's quick level (the density's), this much higher
+SC_QUICK_MARGIN = 7.5       #   ... and on the band's quick level (QUICK_*), this much higher
 SC_STEADY_DB    = 10.0      # those slow levels count a burst only this far over the band's own usual level
 SC_GUARD_DB     = 10.0      # the balance this far over SM_FLOOR: Smooth fully at work (it fades in from SM_FLOOR)
 SC_MIDDLE_TAU   = 0.100     # resonance and presence: the bands over this long (s), at most SC_SOUNDING_DB over
 SC_SOUNDING_DB  = 1.5       #   the band's quick level (what is left of a burst is not a resonance) and SC_USUAL_DB
 SC_USUAL_DB     = 3.0       #   over its own usual level
-SC_RING_LO, SC_RING_HI = 1.0, 2.5             # resonance: over the mean of the bands two places either side
+SC_RING_LO, SC_RING_HI = 1.0, 2.25            # resonance: over the mean of the bands two places either side
 SC_RING_GATE_LO, SC_RING_GATE_HI = -36.0, -24.0   #   once within this much of the balance (dB)
 SC_HISS_LO, SC_HISS_HI = 4.0, 10.0            # a hard "s", a spitty transient: quick level over its own usual level ...
 SC_HISS_REACH   = 3                           #   ... and further over it than a band this many places away is over
@@ -308,66 +277,24 @@ SC_MOST         = 0.98      # the bank takes at most this much of a band's lift 
 SC_MORE         = 1.0       #   ... and gives a band at most this much more than the plain gain (times the phase factor)
 
 
-# ----------------------------------------------------------------------------- cream: constants
-# The "cream" stage: DENSITY and SHEEN (see the CREAM section of the header).  Both act on the added
-# signal only and are exactly nothing at Creme = 0.
-CREAM         = True        # module-level switch: False is the engine as it was before this stage, bit for bit
-CREAM_AMOUNT  = 1.0         # internal amount of the stage: scales the density's reach and the sheen; at 0 the
-                            #   engine takes the old code path (so CREAM_AMOUNT = 0 is CREAM = False)
-
-# density: each band behaves as if the Creme knob stood at m x its setting, 1 - DN_DOWN <= m <= 1 + DN_UP
-DN_UP_DB      = 3.0         # the most the plateau lift grows in a band, in dB at Creme = 100 % ...
-DN_DOWN_DB    = 6.0         #   ... and the most it shrinks; both in proportion at lower settings
-DN_PEAK_DB    = 4.5         # the most a loud PEAK (a band over its own recent level) loses, in dB at 100 % (critique:
-                            #   gentler than for a steadily bright band; a sibilant still loses 5-7 dB of added energy)
-DN_BRIGHT_LO  = 1.0         # band level, in dB over the pink balance of the programme's body, where the
-DN_BRIGHT_HI  = 9.0         #   lift starts to shrink ... and where it has shrunk all the way
-DN_DARK_HI    = 10.0        # band level, in dB under the pink balance of the body that sounds NOW, where
-                            #   the lift has grown all the way (it starts to grow at 0 dB)
-DN_EXPOSED_LO = 6.0         # a moment counts as "top end only" when the band is this far over the pink
-DN_EXPOSED_HI = 12.0        #   balance of the body that sounds now ... and fully so here (dB)
-DN_QUIET_LO   = 6.0         # ... and such a moment is quiet detail when the band is this far under the pink
-DN_QUIET_HI   = 16.0        #   balance of the programme's body ... and fully so here (dB)
-DN_FELL_LO    = 3.0         # ... and only while the body has fallen this much further under its programme level than the
-DN_FELL_HI    = 9.0         #   band has under its own (P - N against T_k - M_k) ... and fully so here (dB): a breath or a
-                            #   tail drops the body and leaves the top, a fade (or any steady spectrum) moves both alike
-DN_GAP_DB     = 6.0         # the body "has gone away" when what sounds now is this far under the programme's ...
-DN_GAP_LO     = 1.0         # ... and top-end-only moments stop counting as detail from this long after it went ...
-DN_GAP_HI     = 2.0         #   ... to this long (s): after that, what is left is taken for the noise floor
-DN_FLOOR_LO   = 30.0        # noise guard: a band this far under the programme's pink balance starts to lose
-DN_FLOOR_HI   = 42.0        #   its extra lift ... and here it has none: that is a noise floor, not detail (dB)
-DN_SPREAD_DB  = 2.0         # a band counts as at least as loud as its neighbour less this much (dB per band)
-DN_LEVEL_BT   = 6.0         # the level detector for "loud": bandwidth x time constant, the same in every band
-DN_LEVEL_MIN  = 0.001       #   (time constant = DN_LEVEL_BT * SM_Q / centre frequency), kept between these (s)
-DN_LEVEL_MAX  = 0.020
-DN_SPILL_TAU  = 0.050       # what a band spills into its neighbours: its power referred to the input, this time constant (s)
-DN_WEIGHT_TAU = 0.300       # the common gain weighs the bands by the power added in them lately: this time constant (s)
-                            #   (critique: 50 ms let 10 Hz bursts next to a steady tone modulate it through the common gain)
-DN_MORE_MAX   = 0.4         # a band gets at most this much more than the common gain (as a fraction of it)
-DN_ATT_TAU    = 0.001       # the amount m moves down quickly ... (s)
-DN_HOLD       = 0.008       #   ... waits this long after it last had to move down ... (s)
-DN_REL_TAU    = 0.060       #   ... and then moves up slowly (s)
-# the band against ITS OWN recent level (critique, second yardstick): a real "s" on a real voice sits under the
-# pink balance of the vowel's body, so the body alone takes it for quiet detail and lifts it
-DN_OWN_TAU    = 1.000       # the band's own usual level: one pole on its quick level IN dB (s) ...
-DN_OWN_SNAP   = 0.150       #   ... except that once the band has stayed DN_OWN_LO over it for this long (s) it is a
-DN_OWN_FAST   = 0.050       #   new level, not a peak, and the reference catches up with this time constant (s)
-DN_OWN_ACQUIRE = 0.030      # after silence (the programme under twice SM_FLOOR), or while the band was outside the lift
-                            #   (DN_BLIND), its own level follows it up at once for this long (s): a start, not a peak
-DN_BLIND      = 1.0e-3      # a band whose pink reference after the lift (SmoothDesign.lift) is under this fraction of
+# ----------------------------------------------------------------------------- the bank's quick and own levels
+# Every band's quick level and its own usual level: Smooth's hiss rule and the steady levels of its ceiling read them.
+QUICK_BT      = 6.0         # the quick level: bandwidth x time constant, the same in every band
+QUICK_MIN     = 0.001       #   (time constant = QUICK_BT * SM_Q / centre frequency, two poles), kept between these (s)
+QUICK_MAX     = 0.020
+WEIGHT_TAU    = 0.300       # the power added lately in each band (the held-back reading): this time constant (s)
+OWN_TAU       = 1.000       # the band's own usual level: one pole on its quick level IN dB (s) ...
+OWN_SNAP      = 0.150       #   ... except that once the band has stayed OWN_LO over it for this long (s) it is a
+OWN_FAST      = 0.050       #   new level, not a peak, and the reference catches up with this time constant (s)
+OWN_LO        = 8.0
+OWN_ACQUIRE   = 0.030       # after silence (the programme under twice SM_FLOOR), or while the band was outside the lift
+                            #   (BLIND), its own level follows it up at once for this long (s): a start, not a peak
+BLIND         = 1.0e-3      # a band whose pink reference after the lift (SmoothDesign.lift) is under this fraction of
                             #   the largest band's (30 dB) is outside the lift: what it reads is not a level of the input
-DN_OWN_LO     = 8.0         # a band this far over its own recent level starts to count as a loud peak ...
-DN_OWN_HI     = 14.0        #   ... and fully so here (dB) ...
-DN_PEAK_LO    = 15.0        #   ... unless it is this far under the programme's pink balance (then it counts less) ...
-DN_PEAK_HI    = 25.0        #   ... or this far (then not at all): a breath is the loudest thing in its band, not a peak
-DN_BODY_LO    = 8.0         # confidence in the body: a band whose programme level (20 ms level, up at once, down in
-DN_BODY_HI    = 18.0        #   SM_BODY_REL) is this far over the programme's pink balance starts to be judged as a
-                            #   track with little body ... and here the
-                            #   density stands down altogether (hats, a lone sine, a bright synth: nominal lift)
 
 # sheen: second harmonics of the octave below the range, lifted by the same curve as everything else
-SH_GAIN       = 0.0145      # level of the harmonic generator's output, relative to its input's envelope, at
-                            #   Creme = 100 % (critique: it is now also scaled by the amount; was 0.0075)
+SH_GAIN       = 0.0072      # level of the harmonic generator's output, relative to its input's envelope, at
+                            #   Creme = 100 % (scaled by the amount)
 SH_HP_RATIO   = 0.45        # the source band: 4th-order Butterworth high-pass at this x the low edge ...
 SH_LP_HZ      = 10000.0     #   ... and a 2nd-order Butterworth low-pass at the low edge, or here if that is lower
 SH_TOP_RATIO  = 0.45        # neither corner goes above this x the sample rate
@@ -388,6 +315,7 @@ AUD_LOW_RATIO  = 0.75       # 4th-order Butterworth high-pass at this x the low 
 AUD_HIGH_RATIO = 1.33       # 4th-order Butterworth low-pass at this x the high edge, blended in by the closure
 AUD_TOP_RATIO  = 0.45       # neither corner goes above this x the sample rate
 AUD_K          = (float(np.float32(1.8477590650225735)), float(np.float32(0.7653668647301796)))   # 1/Q of the two sections
+AUD_K2         = float(np.float32(math.sqrt(2.0)))       # 1/Q of a 2nd-order Butterworth section
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -571,32 +499,6 @@ def digital_response(designer, creme, low_hz, high_hz, f):
         b, a = d['b'], d['a']
         h = h * (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
     return h
-
-
-# ----------------------------------------------------------------------------- leveller pieces
-def weighting_coeffs(sr):
-    """One-pole 6 kHz low-pass, matched to the analog magnitude at DC and at 16 kHz."""
-    p = math.exp(-2.0 * math.pi * LEV_WEIGHT_HZ / sr)
-    fm = min(LEV_WEIGHT_FM, 0.45 * sr)          # as the plug-in's engine: 16 kHz at 44.1 kHz and above
-    wm = 2.0 * math.pi * fm / sr
-    n_dc = (1.0 - p) ** 2
-    ha2 = 1.0 / (1.0 + (fm / LEV_WEIGHT_HZ) ** 2)
-    n_m = ha2 * (1.0 + p * p - 2.0 * p * math.cos(wm))
-    c1 = (n_dc - n_m) / (1.0 - math.cos(wm))
-    n_pi = max(n_dc - 2.0 * c1, 0.0)
-    b0 = 0.5 * (math.sqrt(n_dc) + math.sqrt(n_pi))
-    b1 = 0.5 * (math.sqrt(n_dc) - math.sqrt(n_pi))
-    return b0, b1, p            # y[n] = b0 x[n] + b1 x[n-1] + p y[n-1]
-
-
-def leveller_static(level_db):
-    """Gain reduction (dB, >= 0) for a detector level in dB."""
-    over = level_db - LEV_THRESH_DB
-    hk = 0.5 * LEV_KNEE_DB
-    if over <= -hk:
-        return 0.0
-    f = over if over >= hk else (over + hk) ** 2 / (2.0 * LEV_KNEE_DB)
-    return LEV_MAX_DB * math.tanh(LEV_SLOPE * f / LEV_MAX_DB)
 
 
 # ----------------------------------------------------------------------------- smooth pieces
@@ -793,9 +695,7 @@ class SmoothDesign:
         self.K = K = max(1, int(round(sr / CTRL_HZ)))
         self.k_det = 1.0 - math.exp(-K / (SM_DET_TAU * sr))
         self.k_body_rel = 1.0 - math.exp(-K / (SM_BODY_REL * sr))
-        self.k_att = 1.0 - math.exp(-K / (SM_ATT_TAU * sr))
-        self.k_rel = 1.0 - math.exp(-K / (SM_REL_TAU * sr))
-        # Smooth with the cream stage: what a unit pink spectrum leaves in each band without the lift, and the
+        # Smooth: what a unit pink spectrum leaves in each band without the lift, and the
         # inverse of the overlap between the bands that can withhold (1 and up; a band that is off is a row and
         # a column of the identity): the weights that give every centre exactly its share
         self.pink = [0.0] * n
@@ -818,6 +718,27 @@ class SmoothDesign:
         self.k_sc_att = 1.0 - math.exp(-K / (SC_ATT_TAU * sr))
         self.k_sc_rel = 1.0 - math.exp(-K / (SC_REL_TAU * sr))
 
+    @staticmethod
+    def added(coefs, tans):
+        """What the lift given by the section coefficients adds, H - 1, at tan (pi f / sr), built up section by section
+        without cancellation."""
+        t = np.asarray(tans)
+        total = np.zeros(len(t), dtype=complex)
+        for q in range(3):
+            g, k, al, be = coefs[4 * q: 4 * q + 4]
+            s = 1j * t / g
+            d = (al * s * s + be * s) / (s * s + k * s + 1.0)
+            total = total + d + total * d
+        return total
+
+    def pink_added(self, coefs):
+        """What a pink balance of unit level (equal power per octave) leaves in what the lift adds: the trapezoidal rule
+        over the grid.  The crush hears its band in these units, so that a move of the knob or the range is not heard
+        as a change of the music."""
+        step = math.log(2.0) / SM_GRID_STEP
+        a2 = np.abs(self.added(coefs, self.grid_tan)) ** 2
+        return float(step * (np.sum(a2) - 0.5 * (a2[0] + a2[-1])))
+
     def lift(self, coefs):
         """What the lift given by the section coefficients (g, k, alpha, beta for each section,
         as the engine holds them) means for each band.  Returns two lists:
@@ -835,19 +756,12 @@ class SmoothDesign:
                     ((2c + A) A - s^2) v^2 + (2c (2c + A) + 2 s^2) v - s^2 = 0
         """
         def added(tans):
-            t = np.asarray(tans)
-            total = np.zeros(len(t), dtype=complex)          # H - 1, built up without cancellation
-            for q in range(3):
-                g, k, al, be = coefs[4 * q: 4 * q + 4]
-                s = 1j * t / g
-                d = (al * s * s + be * s) / (s * s + k * s + 1.0)
-                total = total + d + total * d
-            return total
+            return self.added(coefs, tans)
         grid = added(self.grid_tan)
         power = self.weights @ (np.abs(grid) ** 2)
         most = [0.0] * SM_BANDS
-        self.last_real = [0.0] * SM_BANDS           # with the cream stage, Smooth also needs these: the in-phase part
-        self.last_smooth_most = [0.0] * SM_BANDS    #   of what is added (as power has its power), and its own limit
+        self.last_real = [0.0] * SM_BANDS           # Smooth also needs these: the in-phase part of what is added (as
+        self.last_smooth_most = [0.0] * SM_BANDS    #   power has its power), and its own limit
         for i in range(SM_BANDS):
             for m in range(SM_GRID_SIZE):
                 self.last_real[i] += self.weights[i, m] * grid[m].real
@@ -860,7 +774,7 @@ class SmoothDesign:
 
 
 class SmoothControl:
-    """The control-rate part of Smooth: band powers in, withheld amounts out."""
+    """The bank's band levels and the body: band powers in, levels referred to the input out."""
 
     def __init__(self, design):
         self.de = design
@@ -872,9 +786,6 @@ class SmoothControl:
         self.body_level = 0.0           # smoothed body power, in the same units
         self.body = 0.0                 # the body: follows its level up at once, falls slowly
         self.body_now = 0.0             # the body's power in the last control period, referred to pink
-        self.depth = [0.0] * n          # how much of the lift to withhold on each band's centre
-        self.prominence = [0.0] * n     # diagnostics
-        self.brightness = [0.0] * n
 
     def levels(self, power, body_power, lift):
         """The bank's detectors: power[i], the mean square of band i over the last control period (mean over
@@ -893,53 +804,8 @@ class SmoothControl:
         else:
             self.body += de.k_body_rel * (self.body_level - self.body)
 
-    def tick(self, power, body_power, lift, most):
-        """Smooth on the engine before the cream stage.  power, body_power, lift: as levels(); most[i]: from
-        SmoothDesign.lift().  Returns the withheld amounts w[i] for the coming period."""
-        de = self.de
-        n = SM_BANDS
-        lev = self.level
-        self.levels(power, body_power, lift)
-        db = [DB_PER_NEPER * math.log(lev[i] + SM_FLOOR) for i in range(n)]
-        body_db = DB_PER_NEPER * math.log(self.body + SM_FLOOR)
-        dep = self.depth
-        for i in range(1, n - 1):
-            if not de.on[i]:
-                continue
-            below = max(i - SM_REACH, 0)
-            above = min(i + SM_REACH, n - 1)
-            if de.on[above]:
-                envelope = 0.5 * (db[below] + db[above])
-            else:                           # at low sample rates: nothing up there to compare with
-                envelope = db[below]
-            prominence = db[i] - envelope
-            brightness = db[i] - body_db
-            self.prominence[i] = prominence
-            self.brightness[i] = brightness
-            wanted = most[i] * (1.0 - (1.0 - _knee(prominence, SM_PROM_LO, SM_PROM_HI))
-                                * (1.0 - SM_BRIGHT_MAX * _knee(brightness, SM_BRIGHT_LO, SM_BRIGHT_HI)))
-            dep[i] += (de.k_att if wanted > dep[i] else de.k_rel) * (wanted - dep[i])
-            if dep[i] < 1.0e-7 and wanted == 0.0:
-                dep[i] = 0.0
-        # Neighbouring bands overlap.  Dividing each band's share by what all of them together
-        # would do on its centre keeps the total at the wanted depth: exact for one band alone,
-        # for equal neighbours and for all bands alike, and never more than the largest wanted.
-        w = [0.0] * n
-        for i in range(1, n - 1):
-            if dep[i] > 0.0:
-                total = 0.0
-                for j in range(1, n - 1):
-                    total += de.overlap[i, j] * dep[j]
-                w[i] = dep[i] * dep[i] / total
-        return w
 
-
-# ----------------------------------------------------------------------------- cream pieces
-def cream_on():
-    """True when the cream stage is part of the chain."""
-    return bool(CREAM) and CREAM_AMOUNT > 0.0
-
-
+# ----------------------------------------------------------------------------- the sheen (and the all-pass designs)
 def halfband_coefs(count, tbw):
     """Coefficients of an elliptic half-band filter made of two all-pass chains (closed form):
     H(z) = (A0(z^2) + z^-1 A1(z^2)) / 2, A0 from the even-numbered coefficients, A1 from the odd,
@@ -1067,28 +933,19 @@ def sheen_static(x, sr, low_hz, design=None, parts=False):
     if de.os == 2:
         # the later sample of each pair through the first path, the earlier through the second
         y = 0.5 * (_allpass_chain(de.hb0, y[..., 1::2]) + _allpass_chain(de.hb1, y[..., 0::2]))
-    q = (SH_GAIN * CREAM_AMOUNT) * y
+    q = SH_GAIN * y
     return (q, dict(source=u, env=np.sqrt(e), raw=y)) if parts else q
 
 
-def density_gain(m, creme):
-    """The gain on a band's added signal that turns the plateau lift G * creme dB into G * creme * m dB."""
-    span = (math.log(10.0) / 20.0) * G_MAX_DB * creme
-    if span < 1.0e-6:
-        return m
-    return math.expm1(span * m) / math.expm1(span)
+class BankControl:
+    """The control-rate part of the bank: band powers in, band weights and Smooth's plain gain out.
 
+    It owns a SmoothControl (band levels and the body), keeps every band's quick level and its own usual level, and
+    runs Smooth's law.  Smooth's plain gain (shared) is one gain on everything added; it joins the crush's gain
+    (Engine), whose taking-away is high-passed under the range.  Only what differs from band to band goes through
+    the bank:
 
-class CreamControl:
-    """The control-rate part of the cream stage: band powers in, band weights out.
-
-    It owns a SmoothControl (band levels, the body, and what Smooth wants withheld) and adds the
-    density: for each band an amount m (1 = nominal) and from it the gain that band's part of the
-    added signal should get.  What the bands have in common is applied as one plain gain to the
-    whole added signal (no filter, so no phase: it acts like the Creme knob); only what differs
-    from band to band, and Smooth's share, goes through the bank:
-
-        air_out = common * (air + sum_k w_k * held_k(air))
+        air_out = air + sum_k w_k * held_k(air)
     """
 
     def __init__(self, design):
@@ -1097,21 +954,14 @@ class CreamControl:
         n = SM_BANDS
         self.k_fast = [0.0] * n
         for i in range(n):
-            tau = min(max(DN_LEVEL_BT * SM_Q / de.f0[i], DN_LEVEL_MIN), DN_LEVEL_MAX)
+            tau = min(max(QUICK_BT * SM_Q / de.f0[i], QUICK_MIN), QUICK_MAX)
             self.k_fast[i] = 1.0 - math.exp(-de.K / (0.5 * tau * de.sr))     # two poles, half the time each
-        self.k_att = 1.0 - math.exp(-de.K / (DN_ATT_TAU * de.sr))
-        self.k_rel = 1.0 - math.exp(-de.K / (DN_REL_TAU * de.sr))
-        self.hold_ticks = int(round(DN_HOLD * de.sr / de.K))
-        self.k_weight = 1.0 - math.exp(-de.K / (DN_WEIGHT_TAU * de.sr))
-        self.k_spill = 1.0 - math.exp(-de.K / (DN_SPILL_TAU * de.sr))
+        self.k_weight = 1.0 - math.exp(-de.K / (WEIGHT_TAU * de.sr))
         self.silent_db = DB_PER_NEPER * math.log(2.0 * SM_FLOOR)       # the programme reads under this: silence
-        self.acquire_ticks = int(round(DN_OWN_ACQUIRE * de.sr / de.K))
-        self.k_own = 1.0 - math.exp(-de.K / (DN_OWN_TAU * de.sr))
-        self.k_own_fast = 1.0 - math.exp(-de.K / (DN_OWN_FAST * de.sr))
-        self.snap_ticks = int(round(DN_OWN_SNAP * de.sr / de.K))
-        self.up_most = CREAM_AMOUNT * DN_UP_DB / G_MAX_DB
-        self.down_most = CREAM_AMOUNT * DN_DOWN_DB / G_MAX_DB
-        self.peak_most = CREAM_AMOUNT * DN_PEAK_DB / G_MAX_DB
+        self.acquire_ticks = int(round(OWN_ACQUIRE * de.sr / de.K))
+        self.k_own = 1.0 - math.exp(-de.K / (OWN_TAU * de.sr))
+        self.k_own_fast = 1.0 - math.exp(-de.K / (OWN_FAST * de.sr))
+        self.snap_ticks = int(round(OWN_SNAP * de.sr / de.K))
         self.reset()
 
     def reset(self):
@@ -1119,48 +969,33 @@ class CreamControl:
         self.sm.reset()
         self.fast = [0.0] * n           # quickly smoothed band power, referred to the input (two poles:
         self.fast1 = [0.0] * n          #   this is the first)
-        self.slow = [0.0] * n           # slowly smoothed band power, as it is in the added signal (weights)
-        self.late = [0.0] * n           # band power referred to the input, 50 ms (spill; critique: referred to the
-                                        #   input before smoothing, so that a moving range is not misread)
-        self.top = [0.0] * n            # the band's programme level: its 20 ms level followed up at once, down
-                                        #   in SM_BODY_REL, exactly as the body's programme level
+        self.slow = [0.0] * n           # the power added in each band lately, as it is in the added signal
         self.acquire = [0] * n          # ticks left in which the own level follows the band up at once
         self.armed = [True] * n         # silence, or no lift in the band: the next sound starts an acquisition
         self.own = [DB_PER_NEPER * math.log(SM_FLOOR)] * n   # the band's own usual level: an average of its quick
                                         #   level IN dB (input-referred), so a peak does not raise it much
-        self.risen = [0] * n            # control ticks the band has stayed DN_OWN_LO over it
-        self.conf = [1.0] * n           # diagnostics: confidence in the body (1 = judge against it, 0 = nominal)
-        self.above_own = [0.0] * n      #   dB over the band's own recent level
-        self.m = [1.0] * n             # the amount each band gets, as a multiple of the Creme setting
-        self.hold = [0] * n             # control ticks before m may move up again
-        self.common = 1.0               # the gain all of the added signal gets
-        self.gap = 0.0                  # how long the body has been away (s)
-        self.gain = [1.0] * n           # diagnostics: the gain wanted on each band's added signal
-        self.over = [0.0] * n           #   dB over the programme's pink balance (quick level)
-        self.under_now = [0.0] * n      #   dB under the pink balance of the body that sounds now
-        self.under_prog = [0.0] * n     #   dB under the programme's pink balance
-        # Smooth with the cream stage (see SMOOTH WITH THE CREAM STAGE in the header)
+        self.risen = [0] * n            # control ticks the band has stayed OWN_LO over it
         self.ceiling = [0.0] * n        # each band over SC_CEILING_TAU, referred to the input, of what it does steadily
         self.middle = [0.0] * n         # the same over SC_MIDDLE_TAU
         self.balance_level = 0.0        # the body over SC_CEILING_TAU ...
         self.balance_slow = 0.0         #   ... and over SM_BODY_REL ...
         self.balance = 0.0              #   ... and the larger of the two: the balance the ceiling is drawn through
         self.withheld = [0.0] * n       # how much of each band's lift Smooth withholds (smoothed)
-        self.shared = 1.0               # diagnostics: the plain gain Smooth puts on all that is added
+        self.shared = 1.0               # Smooth's plain gain on all that is added
 
-    def tick(self, power, body_power, lift, most, creme, smooth_depth, mix=1.0, level=1.0, smooth_wanted=None):
-        """mix: the mix as it stands; level: the leveller's gain for the coming period (Smooth's ceiling
-        is on what is heard); smooth_wanted: Smooth is on (its depth is on its way to 1; by default, when the
-        depth is not 0).  The design's last lift() also gives the in-phase part of what is added."""
+    def tick(self, power, body_power, lift, most, smooth_depth, drive=1.0, smooth_wanted=None):
+        """power, body_power, lift, most: as SmoothControl.levels and SmoothDesign.lift; drive: the mix and what the
+        crush leaves of the power added lately, as a gain (Smooth's ceiling is on what is heard); smooth_wanted:
+        Smooth is on (its depth is on its way to 1; by default, when the depth is not 0).  Returns the weights."""
         de = self.de
         sm = self.sm
         n = SM_BANDS
         sm.levels(power, body_power, lift)                  # band levels and the body
         # A band's own level is unknown after silence, and while the lift adds nothing in that band (Creme at 0, or
-        # a band the lift does not reach): for the first DN_OWN_ACQUIRE seconds after that it follows the band up at
+        # a band the lift does not reach): for the first OWN_ACQUIRE seconds after that it follows the band up at
         # once, so that the start of the music, or the knob coming up, is not taken for a run of loud peaks
         silent = DB_PER_NEPER * math.log(sm.body + SM_FLOOR) < self.silent_db
-        blind = DN_BLIND * max(lift[i] for i in range(n) if de.on[i])
+        blind = BLIND * max(lift[i] for i in range(n) if de.on[i])
         for i in range(n):
             if silent or lift[i] <= blind:
                 self.armed[i] = True
@@ -1176,19 +1011,14 @@ class CreamControl:
                 self.fast1[i] += self.k_fast[i] * (target - self.fast1[i])
                 self.fast[i] += self.k_fast[i] * (self.fast1[i] - self.fast[i])
                 self.slow[i] += self.k_weight * (power[i] - self.slow[i])
-                self.late[i] += self.k_spill * (target - self.late[i])
-                if sm.level[i] > self.top[i]:
-                    self.top[i] = sm.level[i]
-                else:
-                    self.top[i] += de.k_body_rel * (sm.level[i] - self.top[i])
                 # Smooth's: the band over 300 ms and over 100 ms, of what it does steadily (a burst counts only as
                 # far as SC_STEADY_DB over the band's own usual level, as it was after the last control tick)
                 steady = min(target, math.exp((self.own[i] + SC_STEADY_DB) / DB_PER_NEPER))
                 self.ceiling[i] += de.k_ceiling * (steady - self.ceiling[i])
                 self.middle[i] += de.k_middle * (steady - self.middle[i])
-                for name in ('fast1', 'fast', 'slow', 'late', 'top', 'ceiling', 'middle'):   # decayed under -300 dB:
-                    if getattr(self, name)[i] < 1.0e-30:                    #   cleared, as the engine clears its
-                        getattr(self, name)[i] = 0.0                        #   state (no denormals)
+                for name in ('fast1', 'fast', 'slow', 'ceiling', 'middle'):   # decayed under -300 dB: cleared, as the
+                    if getattr(self, name)[i] < 1.0e-30:                    #   engine clears its state (no denormals)
+                        getattr(self, name)[i] = 0.0
         # the balance the ceiling is drawn through: the body over 300 ms (as the meter has it), or over 1.5 s when
         # that is more (a breath between phrases is not judged against a body that has just gone)
         self.balance_level += de.k_ceiling * (sm.body_now - self.balance_level)
@@ -1198,26 +1028,14 @@ class CreamControl:
         if self.balance_slow < 1.0e-30:
             self.balance_slow = 0.0
         self.balance = max(self.balance_level, self.balance_slow)
-        body_db = DB_PER_NEPER * math.log(sm.body + SM_FLOOR)            # the programme: up at once, down slowly
-        now_db = DB_PER_NEPER * math.log(sm.body_level + SM_FLOOR)       # the body that sounds now
-        # The level of each band, in dB: the larger of its quick level (so a rising edge counts at
-        # once), its steadier level (which moves like the body's, so a fade leaves the comparison
-        # with the body alone) and the levels of late in the bands around it, less DN_SPREAD_DB per
-        # band of distance: what a loud neighbour spills into a band is not that band's own quiet
-        # detail, and a loud steady sound keeps the bands around it steady.
-        # Only the noise guard looks at the quick level alone: it is the first to know that a
-        # band has fallen to its floor, while the slower readings are still on their way down.
-        lev = [0.0] * n
+        # every band's quick level in dB, and its own usual level: a one-second average of its quick level in dB,
+        # which catches up quickly once the band has stayed OWN_LO over it for longer than a peak lasts (a new
+        # level); after silence it follows the band up at once for OWN_ACQUIRE (the start of the music)
         quick = [0.0] * n
-        spill = [-1.0e9] * n
         for i in range(n):
             if de.on[i]:
-                lev[i] = DB_PER_NEPER * math.log(max(self.fast[i], sm.level[i]) + SM_FLOOR)
                 quick[i] = DB_PER_NEPER * math.log(self.fast[i] + SM_FLOOR)
-                # the band's own usual level: a one-second average of its quick level in dB, which catches up
-                # quickly once the band has stayed DN_OWN_LO over it for longer than a peak lasts (a new level);
-                # after silence it follows the band up at once for DN_OWN_ACQUIRE (the start of the music)
-                if quick[i] > self.own[i] + DN_OWN_LO:
+                if quick[i] > self.own[i] + OWN_LO:
                     self.risen[i] = min(self.risen[i] + 1, self.snap_ticks)
                 else:
                     self.risen[i] = 0
@@ -1225,69 +1043,11 @@ class CreamControl:
                 self.own[i] += ko * (quick[i] - self.own[i])
                 if self.acquire[i] > 0 and quick[i] > self.own[i]:
                     self.own[i] = quick[i]
-                spill[i] = DB_PER_NEPER * math.log(self.late[i] + SM_FLOOR)
-        for i in range(1, n):                           # spilling upwards ...
-            if spill[i - 1] - DN_SPREAD_DB > spill[i]:
-                spill[i] = spill[i - 1] - DN_SPREAD_DB
-        for i in range(n - 2, -1, -1):                  # ... and downwards
-            if spill[i + 1] - DN_SPREAD_DB > spill[i]:
-                spill[i] = spill[i + 1] - DN_SPREAD_DB
-        if body_db - now_db > DN_GAP_DB:
-            self.gap = min(self.gap + de.K / de.sr, DN_GAP_HI)
-        else:
-            self.gap = 0.0
-        recent = 1.0 - _knee(self.gap, DN_GAP_LO, DN_GAP_HI)
-        gain = self.gain
-        total = common = 0.0
-        for i in range(1, n - 1):
-            if not de.on[i]:
-                continue
-            level_db = max(lev[i], spill[i])
-            over = level_db - body_db
-            under_prog = -over
-            under_now = now_db - level_db
-            own_db = self.own[i]
-            above_own = quick[i] - own_db                   # the band against its own recent level
-            loud = _knee(above_own, DN_OWN_LO, DN_OWN_HI) * (1.0 - _knee(body_db - quick[i], DN_PEAK_LO, DN_PEAK_HI))
-            down = max(self.down_most * _knee(over, DN_BRIGHT_LO, DN_BRIGHT_HI), self.peak_most * loud)
-            dark = _knee(under_now, 0.0, DN_DARK_HI) * (1.0 - loud)
-            top_db = DB_PER_NEPER * math.log(self.top[i] + SM_FLOOR)
-            fell = (body_db - now_db) - (top_db - DB_PER_NEPER * math.log(sm.level[i] + SM_FLOOR))
-            exposed = (_knee(-under_now, DN_EXPOSED_LO, DN_EXPOSED_HI) * _knee(under_prog, DN_QUIET_LO, DN_QUIET_HI)
-                       * _knee(fell, DN_FELL_LO, DN_FELL_HI) * (1.0 - loud) * recent)
-            up = max(dark, exposed) * (1.0 - _knee(body_db - quick[i], DN_FLOOR_LO, DN_FLOOR_HI))
-            # confidence in the body: the band's programme level (followed like the body's: up at once, down in
-            # 1.5 s) against the programme's pink balance; far over it, the track has little body to judge against
-            conf = 1.0 - _knee(top_db - body_db, DN_BODY_LO, DN_BODY_HI)
-            self.conf[i] = conf
-            self.above_own[i] = above_own
-            wanted = 1.0 + conf * (self.up_most * up - down)
-            # down at once; up only after the wanted amount has stayed above m for the hold time, so
-            # an envelope that beats faster than that (two close tones) leaves m where its troughs put it
-            if wanted < self.m[i]:
-                self.m[i] += self.k_att * (wanted - self.m[i])
-                self.hold[i] = self.hold_ticks
-            elif self.hold[i] > 0:
-                self.hold[i] -= 1
-            else:
-                self.m[i] += self.k_rel * (wanted - self.m[i])
-            gain[i] = density_gain(self.m[i], creme)
-            self.over[i] = over
-            self.under_now[i] = under_now
-            self.under_prog[i] = under_prog
-            weight = self.slow[i] + lift[i] * SM_FLOOR
-            total += weight
-            common += weight * gain[i]
-        # the common gain: the mean of the bands' gains, each weighted by the power that has been
-        # added in it lately (in silence: by what the lift would add to a pink spectrum)
-        common = common / total if total > 1.0e-30 else 1.0
-        self.common = common
-        # Smooth: what it wants withheld on each band (worked out while it is off as well, so that it starts warm).
-        # With it on, part of it is one plain gain on all that is added (like the common gain) and the bank takes
-        # the rest from each band; off, every kept part is exactly 1 and this is the density alone.
-        # (its detectors run all the time, so it starts warm; its law only while it is on or on its way)
+        # Smooth: what it wants withheld on each band (its detectors run all the time, so it starts warm; its law
+        # only while it is on or on its way).  With it on, part of it is one plain gain on all that is added and the
+        # bank takes the rest from each band; off, every kept part is exactly 1, the plain gain too
         if smooth_depth > 0.0 or (smooth_wanted if smooth_wanted is not None else False):
-            self._smooth_law(gain, common, quick, lift, mix * level)
+            self._smooth_law(quick, lift, drive)
         else:
             self.withheld = [0.0] * n
         depth = smooth_depth
@@ -1311,34 +1071,25 @@ class CreamControl:
                 shared = min(shared, m)
             shared = min(max(shared, 1.0e-3), 1.0)
         self.shared = shared
+        # each band's share: what it keeps over the plain gain, less 1.  A band that keeps more gets it only as far
+        # as its added signal is in phase with the dry one (elsewhere a band-pass gain would turn the phase, not
+        # raise the level); a band that keeps less may lose no more than it can without the output falling below
+        # the dry signal
         e = [0.0] * n
         for i in range(1, n):
             if not de.on[i]:
                 continue
-            # Smooth withholds its share of whatever the density leaves (the top listener has no density).  A band
-            # that wants more than the common gain gets it only as far as its added signal is in phase with the dry
-            # one (elsewhere a band-pass gain would turn the phase, not raise the level); a band that wants less may
-            # lose no more than it can without the output falling below the dry signal
-            more = DN_MORE_MAX + depth * (SC_MORE - DN_MORE_MAX)
-            least = most[i] + depth * (smooth_most[i] - most[i])
-            # (with Smooth on, the density's own wish for more stays within its own limit: Smooth's larger one is
-            # for what Smooth takes away from the plain gain and hands back here)
-            if i == n - 1:
-                density = 1.0
-            elif depth > 0.0:
-                density = min(gain[i] / common, 1.0 + DN_MORE_MAX)
-            else:
-                density = gain[i] / common
-            v = density * (kept[i] / shared) - 1.0
+            v = kept[i] / shared - 1.0
             if v > 0.0:
                 phase = most[i] / SM_MAX
-                v = min(v, more) * phase * phase
+                v = min(v, SC_MORE) * phase * phase
             else:
-                v = max(v, -least)
+                v = max(v, -smooth_most[i])
             e[i] = v
-        # Neighbouring bands overlap: each band's share is divided by what all of them together
-        # would do on its centre (exact for one band alone, for equal neighbours, for all alike).  With Smooth
-        # on, the weights move towards those that give every centre exactly its share (the overlap's inverse)
+        self.share = e
+        # Neighbouring bands overlap: each band's share is divided by what all of them together would do on its
+        # centre (exact for one band alone, for equal neighbours, for all alike).  With Smooth on, the weights move
+        # towards those that give every centre exactly its share (the overlap's inverse)
         w = [0.0] * n
         for i in range(n):
             if e[i] != 0.0:
@@ -1352,13 +1103,12 @@ class CreamControl:
                 for j in range(1, n):
                     exact += de.overlap_inverse[i, j] * e[j]
                 w[i] += depth * (exact - w[i])
-        self.common = common * shared
         return w
 
-    def _smooth_law(self, gain, common, quick, lift, drive):
-        """Smooth with the cream stage: how much of each band's lift (as the density leaves it) to withhold,
-        smoothed (quick up, slower down).  Bands 1 to SM_BANDS - 1: the top listener withholds too (an open top
-        lifts everything above the bank).  quick: the bands' quick levels in dB; drive: mix x the leveller's gain."""
+    def _smooth_law(self, quick, lift, drive):
+        """Smooth's law: how much of each band's lift to withhold, smoothed (quick up, slower down).  Bands 1 to
+        SM_BANDS - 1: the top listener withholds too (an open top lifts everything above the bank).  quick: the
+        bands' quick levels in dB; drive: the mix and what the crush leaves, as a gain."""
         de = self.de
         n = SM_BANDS
 
@@ -1374,7 +1124,7 @@ class CreamControl:
                 # The pink ceiling.  With what is added, a, kept to a fraction v, the band's power goes up by
                 # 1 + 2 v g re(a) + v^2 g^2 |a|^2 (averaged over the band for a pink spectrum); it may go up until the
                 # band is SC_CEILING_DB over the pink balance and no further
-                g = drive * (gain[b] if b < n - 1 else common)
+                g = drive
                 real = g * de.last_real[b] / de.pink[b]
                 size2 = g * g * lift[b] / de.pink[b]
 
@@ -1422,6 +1172,53 @@ class CreamControl:
             w[b] += (de.k_sc_att if wanted > w[b] else de.k_sc_rel) * (wanted - w[b])
             if w[b] < 1.0e-7 and wanted == 0.0:
                 w[b] = 0.0
+
+
+class CrushDesign:
+    """Everything about the crush that depends only on the sample rate: the band's 90-degree pair (at the sample
+    rate: the square of the analytic signal has no ripple at twice the frequency, so nothing folds back) and the
+    per-sample coefficients."""
+
+    def __init__(self, sr):
+        self.sr = sr = float(sr)
+        lo = min(CRUSH_SPLIT_LO, 0.05 * sr)
+        hi = min(CRUSH_SPLIT_HI, SH_TOP_RATIO * sr)
+        t_lo = math.tan(math.pi * lo / sr)
+        t_hi = math.tan(math.pi * hi / sr)
+        centre = math.sqrt(t_lo * t_hi)
+        pa, pb = phase_splitter_poles(CRUSH_SPLIT_N, t_hi / t_lo)
+        # as the engine holds them: floats
+        self.ap_a = [float(np.float32((centre * p - 1.0) / (centre * p + 1.0))) for p in pa]
+        self.ap_b = [float(np.float32((centre * p - 1.0) / (centre * p + 1.0))) for p in pb]
+
+        def per_sample(tau):
+            return 1.0 - math.exp(-1.0 / (tau * sr))
+        self.k_attack = per_sample(CRUSH_ATTACK)
+        self.k_release = per_sample(CRUSH_RELEASE)
+        self.k_gain = per_sample(CRUSH_GAIN_TAU)
+        self.k_rise_loud = per_sample(CRUSH_RISE_LOUD)
+        self.k_rise_quiet = per_sample(CRUSH_RISE_QUIET)
+        self.k_fall = per_sample(CRUSH_FALL)
+        self.k_steady = per_sample(CRUSH_STEADY)
+        self.k_long = per_sample(CRUSH_LONG)
+        self.makeup = 10.0 ** (CRUSH_MAKEUP_DB / 20.0)
+        self.threshold = 10.0 ** (CRUSH_THRESHOLD_DB / 10.0)
+        self.knee_start = 10.0 ** (-0.05 * CRUSH_KNEE_DB)            # half the knee under the threshold, as a power
+        self.quiet_span = 1.0 / (1.0 - CRUSH_QUIET)
+        self.acquire_samples = int(round(CRUSH_ACQUIRE * sr))
+
+    def for_range(self, low_hz, high_hz):
+        """The quick level's averaging coefficient (each of its two poles) and the high-pass on what the crush takes
+        away (tan (pi f / sr)), for a range.  The averaging: CRUSH_AVERAGE_BAND periods of the range's equivalent
+        bandwidth for a pink spectrum, (ln (top / low))^2 / (1 / low - 1 / top)."""
+        sr = self.sr
+        top = max(min(high_hz, CRUSH_TOP_HZ, 0.45 * sr), MIN_RATIO * low_hz)
+        ratio = math.log(top / low_hz)
+        bandwidth = ratio * ratio / (1.0 / low_hz - 1.0 / top)
+        time = min(max(CRUSH_AVERAGE_BAND / bandwidth, CRUSH_AVERAGE_MIN), CRUSH_AVERAGE_MAX)
+        k_average = 1.0 - math.exp(-1.0 / (0.5 * time * sr))
+        g_high_pass = float(np.float32(math.tan(math.pi * min(CRUSH_HIGH_PASS_RATIO * low_hz, 0.45 * sr) / sr)))
+        return k_average, g_high_pass
 
 
 # ----------------------------------------------------------------------------- the engine
@@ -1476,18 +1273,12 @@ class Engine:
         self.bypass_target = 0.0
         self.bypass_pos = 0.0
         self.bypass_step = 1.0 / max(1.0, BYPASS_MS * 0.001 * self.sr)
-        # leveller
-        self.wb0, self.wb1, self.wp = weighting_coeffs(self.sr)
-        self.k_rms = 1.0 - math.exp(-1.0 / (LEV_RMS_TAU * self.sr))
-        self.k_att = 1.0 - math.exp(-self.K / (LEV_ATT_TAU * self.sr))
-        self.k_rel = 1.0 - math.exp(-self.K / (LEV_REL_TAU * self.sr))
-        # smooth
+        # the bank (Smooth) and the sheen
         self.sm = SmoothDesign(self.sr)
-        self.sm_ctl = SmoothControl(self.sm)
-        # cream: the density shares Smooth's bank and detectors; the sheen has its own small chain
-        self.cream = cream_on()
-        self.cream_ctl = CreamControl(self.sm) if self.cream else None
-        self.sh = SheenDesign(self.sr) if self.cream else None
+        self.bank = BankControl(self.sm)
+        self.sh = SheenDesign(self.sr)
+        # the crush
+        self.cr = CrushDesign(self.sr)
         self.reset()
 
     # -- parameters ---------------------------------------------------------
@@ -1513,24 +1304,37 @@ class Engine:
         n = self.nch
         self.ic1 = [[0.0] * n for _ in range(3)]
         self.ic2 = [[0.0] * n for _ in range(3)]
-        self.wx1 = [0.0] * n          # weighting filter state (previous input)
-        self.wy1 = [0.0] * n          # weighting filter state (previous output)
-        self.e1 = self.e2 = self.e3 = 0.0
-        self.gr_db = 0.0
-        self.c_cur = 1.0
-        self.c_inc = 0.0
         self.count = 0                # samples until the next control tick
-        self.min_c = 1.0              # diagnostics
         self.aud = [[0.0] * 8 for _ in range(n)]
         self.aud_active = False
-        self._smooth_clear()
+        self._crush_clear()
+        self._bank_clear()
         self._sheen_clear()
         self._load_coefs(first=True)
 
+    def _crush_clear(self):
+        """The crush as it is before it has heard anything: no gain reduction, no levels."""
+        n = self.nch
+        self.cr_ap_a = [[0.0] * (2 * len(self.cr.ap_a)) for _ in range(n)]   # all-pass states: x[n-1], y[n-1] each
+        self.cr_ap_b = [[0.0] * (2 * len(self.cr.ap_b)) for _ in range(n)]
+        self.cr_hp = [[0.0, 0.0] for _ in range(n)]                          # the high-pass on what is taken away
+        self.cr_average1 = self.cr_average = self.cr_quick = 0.0
+        self.cr_steady1 = self.cr_steady = self.cr_recent = self.cr_long = 0.0
+        self.cr_gain1 = self.cr_gain2 = 1.0
+        self.cr_sum = self.cr_heard_sum = 0.0
+        self.cr_count = 0
+        self.cr_in = self.cr_out = 0.0
+        self.cr_listening = False
+        self.cr_acquire = self.cr.acquire_samples
+        self.cr_moving = 0
+        self.cr_amount = -1.0
+        self.cr_scale = 0.0
+        self.cr_range = None            # the range the averaging and the high-pass were worked out for
+        self.cr_k_average = 1.0
+        self.cr_g_hp = 0.0
+
     def _sheen_clear(self):
         """The sheen's filters and envelope as they are before they have heard anything."""
-        if not self.cream:
-            return
         n = self.nch
         sh = self.sh
         self.sh_src = [[0.0] * 6 for _ in range(n)]                       # two high-pass sections, one low-pass
@@ -1539,11 +1343,11 @@ class Engine:
         self.sh_ha = [[0.0] * (2 * len(sh.hil_a)) for _ in range(n)]
         self.sh_hb = [[0.0] * (2 * len(sh.hil_b)) for _ in range(n)]
         self.sh_env = [0.0] * n                                           # squared envelope
-        self.sh_ic1 = [[0.0] * n for _ in range(3)]                       # the sheen's own copy of the lift (critique)
+        self.sh_ic1 = [[0.0] * n for _ in range(3)]                       # the sheen's own copy of the lift
         self.sh_ic2 = [[0.0] * n for _ in range(3)]
 
-    def _smooth_clear(self):
-        """The Smooth stage as it is before it has heard anything."""
+    def _bank_clear(self):
+        """The bank and Smooth as they are before they have heard anything."""
         n = self.nch
         self.sm_ic1 = [[0.0] * n for _ in range(SM_BANDS)]
         self.sm_ic2 = [[0.0] * n for _ in range(SM_BANDS)]
@@ -1554,14 +1358,11 @@ class Engine:
         self.sm_w = [0.0] * SM_BANDS
         self.sm_w_inc = [0.0] * SM_BANDS
         self.sm_w_tgt = [0.0] * SM_BANDS
-        self.sm_active = False
-        self.sm_lift = None           # recomputed when the stage wakes up or the sections move
+        self.sm_lift = None           # recomputed when the sections move
         self.sm_most = None
-        self.sm_ctl.reset()
-        self.dn_cur = self.dn_tgt = 1.0     # the density's common gain, interpolated like the weights
-        self.dn_inc = 0.0
-        if self.cream:
-            self.cream_ctl.reset()
+        self.bank.reset()
+        self.sh_cur = self.sh_tgt = 1.0     # Smooth's plain gain, interpolated like the weights
+        self.sh_inc = 0.0
 
     def _targets(self):
         g_db = G_MAX_DB * self.s_amt.b
@@ -1572,9 +1373,8 @@ class Engine:
         for d in secs:
             flat += [d['g'], d['k'], d['alpha'], d['beta']]
         flat += [self.s_mix.b, self.s_out.b, self.s_dry.b, self.s_depth.b]
-        if self.cream:
-            flat += list(self.sh.corners(lo))        # [16], [17]: the sheen's source band follows the low edge
-            flat += [self.s_amt.b]                   # [18]: the amount, which also scales the sheen (critique)
+        flat += list(self.sh.corners(lo))        # [16], [17]: the sheen's source band follows the low edge
+        flat += [self.s_amt.b]                   # [18]: the amount, which scales the sheen
         return flat
 
     def _load_coefs(self, first=False):
@@ -1584,10 +1384,48 @@ class Engine:
             self.cur = list(tgt)
             self.inc = [0.0] * len(tgt)
             self.ramping = False
+            self.cr_pink_known = False
         else:
             self.inc = [(t - c) / self.K for t, c in zip(tgt, self.cur)]
             self.tgt = tgt
             self.ramping = True
+
+    def _crush_control(self):
+        """Once per control period: the averaging and the high-pass for the range, the band's scale for the coming
+        period, and what the crush leaves of the power added lately (for Smooth)."""
+        lo = 2.0 ** self.s_lo.b
+        hi = max(2.0 ** self.s_hi.b, MIN_RATIO * lo)
+        key = (self.s_lo.b, self.s_hi.b)
+        if self.cr_range != key:        # the range moves: the band itself changes (see _crush_sample)
+            self.cr_k_average, self.cr_g_hp = self.cr.for_range(lo, hi)
+            self.cr_range = key
+            self.cr_moving = self.cr.acquire_samples
+        if self.s_amt.b != self.cr_amount:
+            if not self.cr_listening:   # the knob comes up from 0: a start (a move of the knob alone changes nothing
+                self.cr_acquire = self.cr.acquire_samples   # the crush hears)
+            self.cr_amount = self.s_amt.b
+        if self.cr_count > 0:
+            self.cr_in += self.sm.k_ceiling * (self.cr_sum / self.cr_count - self.cr_in)
+            self.cr_out += self.sm.k_ceiling * (self.cr_heard_sum / self.cr_count - self.cr_out)
+        for name in ('cr_average1', 'cr_average', 'cr_quick', 'cr_steady1', 'cr_steady', 'cr_recent', 'cr_long',
+                     'cr_in', 'cr_out'):
+            if getattr(self, name) < 1.0e-30:
+                setattr(self, name, 0.0)
+        self.cr_sum = self.cr_heard_sum = 0.0
+        self.cr_count = 0
+        # the band in its own units: what is added over what a pink balance of unit level adds through the lift as it
+        # stands at the end of the coming period (worked out again only while the sections move); with the knob at 0
+        # there is no band to hear, and the levels wait as they are
+        if self.ramping or not self.cr_pink_known:
+            self.cr_pink = self.sm.pink_added(self.tgt[:12] if self.ramping else self.cur[:12])
+            self.cr_pink_known = not self.ramping
+        span = math.expm1((math.log(10.0) / 20.0) * G_MAX_DB * self.s_amt.b)
+        self.cr_listening = span >= CRUSH_SPAN_LEAST and self.cr_pink > CRUSH_PINK_LEAST
+        self.cr_scale = 1.0 / self.cr_pink if self.cr_listening else 0.0
+
+    def _crush_power_gain(self):
+        """What the crush leaves of the power added lately."""
+        return self.cr_out / self.cr_in if self.cr_in > 1.0e-30 else self.cr.makeup * self.cr.makeup
 
     def _control_tick(self):
         # 1) parameter smoothing and (only if something moved) redesign
@@ -1596,7 +1434,6 @@ class Engine:
             self.cur = list(self.tgt)
             self.inc = [0.0] * len(self.cur)
             self.ramping = False
-        if was_ramping:
             self.sm_lift = None
         smoothers = (self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out, self.s_dry, self.s_depth)
         lift_coefs = list(self.cur[:12])    # the sections as they were at the end of the last period
@@ -1604,17 +1441,9 @@ class Engine:
             for s in smoothers:
                 s.tick(self.sm_coef)
             self._load_coefs()
-        # 2) leveller gain for the next K samples
-        level_db = 10.0 * math.log10(self.e3 + 1.0e-20)
-        tgt = leveller_static(level_db)
-        kk = self.k_att if tgt > self.gr_db else self.k_rel
-        self.gr_db += kk * (tgt - self.gr_db)
-        if self.gr_db < 1.0e-7 and tgt == 0.0:
-            self.gr_db = 0.0
-        c_tgt = 10.0 ** (-self.gr_db / 20.0)
-        self.c_inc = (c_tgt - self.c_cur) / self.K
-        self.c_tgt = c_tgt
-        # 2b) Delta's range filters: awake while the dry level is not exactly 1, or is on its way down
+        # 2) the crush
+        self._crush_control()
+        # 3) Delta's range filters: awake while the dry level is not exactly 1, or is on its way down
         if self.cur[14] == 1.0 and not (self.ramping and self.tgt[14] != 1.0):
             if self.aud_active:
                 self.aud = [[0.0] * 8 for _ in range(self.nch)]
@@ -1627,47 +1456,27 @@ class Engine:
             self.aud_g_hp = float(np.float32(math.tan(math.pi * min(AUD_LOW_RATIO * lo, top) / self.sr)))
             self.aud_g_lp = float(np.float32(math.tan(math.pi * min(AUD_HIGH_RATIO * hi, top) / self.sr)))
             self.aud_t = float(np.float32(self.s_t.b))
-        # 3) the bank.  With the cream stage it is always awake: the density needs it, and Smooth's
-        #    share is scaled by its depth.  The weights are those of  air + sum_k w_k * held_k(air).
-        if self.cream:
-            self.sm_active = True
-            if self.sm_lift is None:
-                self.sm_lift, self.sm_most = self.sm.lift(lift_coefs)
-                self.sm_lift = [float(v) for v in self.sm_lift]
-            scale = 1.0 / (self.nch * self.K)
-            power = [scale * sum(self.sm_acc[ch][i] for ch in range(self.nch)) for i in range(SM_BANDS)]
-            body = scale * sum(self.sm_body_acc)
-            for ch in range(self.nch):
-                self.sm_acc[ch] = [0.0] * SM_BANDS
-                self.sm_body_acc[ch] = 0.0
-            self.sm_w_tgt = self.cream_ctl.tick(power, body, self.sm_lift, self.sm_most, self.s_amt.b, self.s_depth.b,
-                                                mix=self.s_mix.b, level=float(np.float32(self.c_tgt)),
-                                                smooth_wanted=self.s_depth.target > 0.0)
-            self.sm_w_inc = [(t - w) / self.K for t, w in zip(self.sm_w_tgt, self.sm_w)]
-            self.dn_tgt = self.cream_ctl.common
-            self.dn_inc = (self.dn_tgt - self.dn_cur) / self.K
-            return
-        # 3') smooth alone: awake while its depth is not exactly zero, or is on its way up from zero
-        active = self.cur[15] != 0.0 or (self.ramping and self.tgt[15] != 0.0)
-        if not active:
-            if self.sm_active:
-                self._smooth_clear()
-            return
-        self.sm_active = True
+        # 4) the bank: band powers in, weights and Smooth's plain gain for the coming period out.  The weights are
+        #    those of  air + sum_k w_k * held_k(air)
         if self.sm_lift is None:
             self.sm_lift, self.sm_most = self.sm.lift(lift_coefs)
+            self.sm_lift = [float(v) for v in self.sm_lift]
         scale = 1.0 / (self.nch * self.K)
         power = [scale * sum(self.sm_acc[ch][i] for ch in range(self.nch)) for i in range(SM_BANDS)]
         body = scale * sum(self.sm_body_acc)
         for ch in range(self.nch):
             self.sm_acc[ch] = [0.0] * SM_BANDS
             self.sm_body_acc[ch] = 0.0
-        self.sm_w_tgt = self.sm_ctl.tick(power, body, self.sm_lift, self.sm_most)
+        drive = self.s_mix.b * math.sqrt(self._crush_power_gain())
+        self.sm_w_tgt = self.bank.tick(power, body, self.sm_lift, self.sm_most, self.s_depth.b, drive=drive,
+                                       smooth_wanted=self.s_depth.target > 0.0)
         self.sm_w_inc = [(t - w) / self.K for t, w in zip(self.sm_w_tgt, self.sm_w)]
+        self.sh_tgt = float(np.float32(self.bank.shared))
+        self.sh_inc = (self.sh_tgt - self.sh_cur) / self.K
 
     # -- audio --------------------------------------------------------------
     def _sheen_sample(self, ch, xi, g_hp, g_lp, r32):
-        """One sample of the sheen for one channel: what is added to the input of the lift."""
+        """One sample of the sheen generator for one channel, before its scale."""
         sh = self.sh
         st = self.sh_src[ch]
         v = xi
@@ -1716,7 +1525,64 @@ class Engine:
             dn[2 * n0:] = seg
         else:
             y = shape(u)
-        return (SH_GAIN * CREAM_AMOUNT) * y
+        return y
+
+    def _crush_sample(self, bands, r32):
+        """One sample of the crush's gain (the makeup included) from every channel's band: the square of its
+        analytic signal, the mean over the channels, in the band's units; then the levels and the law."""
+        cr = self.cr
+        if not self.cr_listening:
+            return r32(cr.makeup)
+
+        def chain(coefs, state, value):
+            for j, c in enumerate(coefs):
+                out = r32(c * (value - state[2 * j + 1]) + state[2 * j])
+                state[2 * j] = value
+                state[2 * j + 1] = out
+                value = out
+            return value
+
+        total = 0.0
+        for ch in range(self.nch):
+            a = chain(cr.ap_a, self.cr_ap_a[ch], bands[ch])
+            b = chain(cr.ap_b, self.cr_ap_b[ch], bands[ch])
+            total = r32(total + r32(r32(a * a) + r32(b * b)))
+        p = total * (self.cr_scale / self.nch)
+        # the quick level: averaged, then held (quickly up, slowly down)
+        self.cr_average1 += self.cr_k_average * (p - self.cr_average1)
+        self.cr_average += self.cr_k_average * (self.cr_average1 - self.cr_average)
+        avg = self.cr_average
+        self.cr_quick += (cr.k_attack if avg > self.cr_quick else cr.k_release) * (avg - self.cr_quick)
+        # the steady level, its long-term level, and the recent level that follows it
+        self.cr_steady1 += cr.k_steady * (p - self.cr_steady1)
+        self.cr_steady += cr.k_steady * (self.cr_steady1 - self.cr_steady)
+        steady = self.cr_steady
+        self.cr_long += cr.k_long * (steady - self.cr_long)
+        if self.cr_acquire > 0:             # a start: what the crush heard so far is not this band
+            self.cr_acquire -= 1
+            self.cr_recent = max(self.cr_recent, avg)
+        moving = self.cr_moving > 0         # the range moves: up quickly, as for a quiet band
+        if moving:
+            self.cr_moving -= 1
+        if steady > self.cr_recent:
+            t = 0.0 if moving else min(max((steady / (self.cr_long + CRUSH_FLOOR) - CRUSH_QUIET) * cr.quiet_span, 0.0), 1.0)
+            self.cr_recent += (cr.k_rise_quiet + t * t * (3.0 - 2.0 * t) * (cr.k_rise_loud - cr.k_rise_quiet)) * (steady - self.cr_recent)
+        else:
+            self.cr_recent += cr.k_fall * (steady - self.cr_recent)
+        ratio = self.cr_quick / ((self.cr_recent + CRUSH_FLOOR) * cr.threshold)
+        gain = 1.0
+        if ratio > cr.knee_start:
+            over = DB_PER_NEPER * math.log(ratio)
+            half = 0.5 * CRUSH_KNEE_DB
+            reduction = (over + half) ** 2 / (2.0 * CRUSH_KNEE_DB) if over < half else over
+            gain = 10.0 ** (-0.05 * min(reduction, CRUSH_MOST_DB))
+        self.cr_gain1 += cr.k_gain * (gain - self.cr_gain1)
+        self.cr_gain2 += cr.k_gain * (self.cr_gain1 - self.cr_gain2)
+        heard = cr.makeup * self.cr_gain2
+        self.cr_sum += p
+        self.cr_heard_sum += p * heard * heard
+        self.cr_count += 1
+        return r32(heard)
 
     def process_block(self, x):
         x = np.asarray(x)
@@ -1726,52 +1592,41 @@ class Engine:
         xin = [list(map(float, x[c])) for c in range(nch)]
         out = [[0.0] * n for _ in range(nch)]
         K = self.K
-        cur = self.cur
-        inc = self.inc
         ic1, ic2 = self.ic1, self.ic2
-        wb0, wb1, wp = self.wb0, self.wb1, self.wp
-        k_rms = self.k_rms
-        inv_n = 1.0 / nch
         f32 = (ft == np.float32)
         r32 = (lambda z: float(np.float32(z))) if f32 else (lambda z: z)
+        sheen_gain = r32(SH_GAIN)
+        sm = self.sm
         for i in range(n):
             if self.count == 0:
-                if self.c_inc != 0.0:
-                    self.c_cur = self.c_tgt
-                if self.sm_active:
-                    self.sm_w = list(self.sm_w_tgt)
-                    self.dn_cur = self.dn_tgt
+                self.sm_w = list(self.sm_w_tgt)     # land exactly on the values the last ramps were heading for
+                self.sh_cur = self.sh_tgt
                 self._control_tick()
-                cur = self.cur
-                inc = self.inc
                 self.count = K
             self.count -= 1
+            cur = self.cur
             if self.ramping:
                 for j in range(len(cur)):
-                    cur[j] += inc[j]
-            self.c_cur += self.c_inc
-            c = self.c_cur
-            if c < self.min_c:
-                self.min_c = c
+                    cur[j] += self.inc[j]
             mix = cur[12]
             og = cur[13]
             dry = cur[14]
-            depth = cur[15]
-            if self.sm_active:
-                sm = self.sm
-                sw = self.sm_w
-                for b in range(SM_BANDS):
-                    sw[b] += self.sm_w_inc[b]
-                self.dn_cur += self.dn_inc
+            sw = self.sm_w
+            for b in range(SM_BANDS):
+                sw[b] += self.sm_w_inc[b]
+            self.sh_cur += self.sh_inc
             # bypass crossfade position (raised cosine)
             if self.bypass_pos != self.bypass_target:
                 d = self.bypass_step if self.bypass_target > self.bypass_pos else -self.bypass_step
                 self.bypass_pos = min(max(self.bypass_pos + d, 0.0), 1.0)
             bp = self.bypass_pos
             bm = 0.0 if bp <= 0.0 else (1.0 if bp >= 1.0 else 0.5 - 0.5 * math.cos(math.pi * bp))
-            psum = 0.0
+            sheen_scale = r32(sheen_gain * cur[18])
+            bands = [0.0] * nch
+            added = [0.0] * nch
             for ch in range(nch):
                 xi = xin[ch][i]
+                # the band: what the lift adds to the input
                 s = xi
                 air = 0.0
                 for q in range(3):
@@ -1786,66 +1641,67 @@ class Engine:
                     dlt = r32(al * (s - k * v1 - v2) + be * v1)
                     air = r32(air + dlt)
                     s = r32(s + dlt)
-                heard = air
-                if self.cream:
-                    # the sheen: scaled by the amount and divided by the leveller's gain (so that the leveller,
-                    # which hears only the lift of the input as today, does not move its level), then through
-                    # its own copy of the lift (the lift is linear: this is S(x + q) - (x + q) in two parts)
-                    sq = r32(self._sheen_sample(ch, xi, cur[16], cur[17], r32) * cur[18] / c)
-                    sic1, sic2 = self.sh_ic1, self.sh_ic2
-                    for q in range(3):
-                        g = cur[4 * q]; k = cur[4 * q + 1]; al = cur[4 * q + 2]; be = cur[4 * q + 3]
-                        a1c = 1.0 / (1.0 + g * (g + k))
-                        a2c = g * a1c
-                        v3 = sq - sic2[q][ch]
-                        v1 = r32(a1c * sic1[q][ch] + a2c * v3)
-                        v2 = r32(sic2[q][ch] + g * v1)
-                        sic1[q][ch] = r32(2.0 * v1 - sic1[q][ch])
-                        sic2[q][ch] = r32(2.0 * v2 - sic2[q][ch])
-                        dlt = r32(al * (sq - k * v1 - v2) + be * v1)
-                        air = r32(air + dlt)
-                        sq = r32(sq + dlt)
-                if self.sm_active:
-                    # the bank on the added signal: band powers for the detector, and the
-                    # weighted sum of the bands that is withheld
-                    held = 0.0
-                    acc = self.sm_acc[ch]
-                    for b in range(SM_BANDS):
-                        bp = sm.band[b]
-                        if bp is None:
-                            continue
-                        g = bp.g
-                        a1c = 1.0 / (1.0 + g * (g + bp.k))
-                        v3 = air - self.sm_ic2[b][ch]
-                        v1 = r32(a1c * self.sm_ic1[b][ch] + g * a1c * v3)
-                        v2 = r32(self.sm_ic2[b][ch] + g * v1)
-                        self.sm_ic1[b][ch] = r32(2.0 * v1 - self.sm_ic1[b][ch])
-                        self.sm_ic2[b][ch] = r32(2.0 * v2 - self.sm_ic2[b][ch])
-                        heard_band = r32(bp.heard[0] * v1 + bp.heard[1] * v3)
-                        acc[b] += heard_band * heard_band
-                        held += sw[b] * r32(bp.k * v1)
-                    # the body filter on the input
-                    bp = sm.body
-                    g = bp.g
-                    a1c = 1.0 / (1.0 + g * (g + bp.k))
-                    v3 = xi - self.sm_body2[ch]
-                    v1 = r32(a1c * self.sm_body1[ch] + g * a1c * v3)
-                    v2 = r32(self.sm_body2[ch] + g * v1)
-                    self.sm_body1[ch] = r32(2.0 * v1 - self.sm_body1[ch])
-                    self.sm_body2[ch] = r32(2.0 * v2 - self.sm_body2[ch])
-                    heard_band = bp.heard[0] * v1 + bp.heard[1] * v3
-                    self.sm_body_acc[ch] += heard_band * heard_band
-                    if self.cream:
-                        air = r32(self.dn_cur * (air + held))   # the weights carry the density and Smooth's depth
-                    else:
-                        air = r32(air - depth * held)
-                        if SM_LEVELLER_HEARS_SMOOTHED:
-                            heard = air
-                # side chain: weighting, mean square, 3 x one-pole
-                wv = wb0 * heard + wb1 * self.wx1[ch] + wp * self.wy1[ch]
-                self.wx1[ch] = heard
-                self.wy1[ch] = wv
-                psum += wv * wv
+                bands[ch] = air
+                # the sheen, scaled by the amount, through its own copy of the lift (the lift is linear: this is
+                # S(x + q) - (x + q) in two parts)
+                sq = r32(sheen_scale * self._sheen_sample(ch, xi, cur[16], cur[17], r32))
+                sic1, sic2 = self.sh_ic1, self.sh_ic2
+                for q in range(3):
+                    g = cur[4 * q]; k = cur[4 * q + 1]; al = cur[4 * q + 2]; be = cur[4 * q + 3]
+                    a1c = 1.0 / (1.0 + g * (g + k))
+                    a2c = g * a1c
+                    v3 = sq - sic2[q][ch]
+                    v1 = r32(a1c * sic1[q][ch] + a2c * v3)
+                    v2 = r32(sic2[q][ch] + g * v1)
+                    sic1[q][ch] = r32(2.0 * v1 - sic1[q][ch])
+                    sic2[q][ch] = r32(2.0 * v2 - sic2[q][ch])
+                    dlt = r32(al * (sq - k * v1 - v2) + be * v1)
+                    air = r32(air + dlt)
+                    sq = r32(sq + dlt)
+                # the bank on everything added: band powers for the detector, and the weighted bands put back
+                held = 0.0
+                acc = self.sm_acc[ch]
+                for b in range(SM_BANDS):
+                    band = sm.band[b]
+                    if band is None:
+                        continue
+                    g = band.g
+                    a1c = 1.0 / (1.0 + g * (g + band.k))
+                    v3 = air - self.sm_ic2[b][ch]
+                    v1 = r32(a1c * self.sm_ic1[b][ch] + g * a1c * v3)
+                    v2 = r32(self.sm_ic2[b][ch] + g * v1)
+                    self.sm_ic1[b][ch] = r32(2.0 * v1 - self.sm_ic1[b][ch])
+                    self.sm_ic2[b][ch] = r32(2.0 * v2 - self.sm_ic2[b][ch])
+                    heard_band = r32(band.heard[0] * v1 + band.heard[1] * v3)
+                    acc[b] += heard_band * heard_band
+                    held += sw[b] * r32(band.k * v1)
+                # the body filter on the input
+                body = sm.body
+                g = body.g
+                a1c = 1.0 / (1.0 + g * (g + body.k))
+                v3 = xi - self.sm_body2[ch]
+                v1 = r32(a1c * self.sm_body1[ch] + g * a1c * v3)
+                v2 = r32(self.sm_body2[ch] + g * v1)
+                self.sm_body1[ch] = r32(2.0 * v1 - self.sm_body1[ch])
+                self.sm_body2[ch] = r32(2.0 * v2 - self.sm_body2[ch])
+                heard_band = body.heard[0] * v1 + body.heard[1] * v3
+                self.sm_body_acc[ch] += heard_band * heard_band
+                added[ch] = r32(r32(self.sh_cur) * r32(air + held))   # with Smooth's plain gain
+            # the crush's gain for this sample, from the bands of all the channels
+            c = self._crush_sample(bands, r32)
+            g_hp = self.cr_g_hp
+            hp1 = 1.0 / (1.0 + g_hp * (g_hp + AUD_K2))
+            for ch in range(nch):
+                xi = xin[ch][i]
+                # the crush on everything added: what it takes away is high-passed under the range first
+                a = added[ch]
+                st = self.cr_hp[ch]
+                v3 = a - st[1]
+                v1 = r32(hp1 * st[0] + g_hp * hp1 * v3)
+                v2 = r32(st[1] + g_hp * v1)
+                st[0] = r32(2.0 * v1 - st[0])
+                st[1] = r32(2.0 * v2 - st[1])
+                air = r32(a - (1.0 - c) * r32(a - AUD_K2 * v1 - v2))
                 air_out = air
                 if self.aud_active:
                     # Delta: as the dry signal fades out, what is added is heard more and more
@@ -1873,230 +1729,25 @@ class Engine:
                         v = v2
                     in_range = r32(high_passed + self.aud_t * (v - high_passed))
                     air_out = r32(air + (1.0 - dry) * (in_range - air))
-                y = r32((dry * xi + mix * c * air_out) * og)
+                y = r32((dry * xi + mix * air_out) * og)
                 if bm >= 1.0:
                     y = xi                      # fully bypassed: bit-exact dry
                 elif bm > 0.0:
                     y = r32(y + bm * (xi - y))
                 out[ch][i] = y
-            p = psum * inv_n
-            self.e1 += k_rms * (p - self.e1)
-            self.e2 += k_rms * (self.e1 - self.e2)
-            self.e3 += k_rms * (self.e2 - self.e3)
         return np.array(out, dtype=np.float64)
 
 
-# ----------------------------------------------------------------------------- vectorised static path
-def _process_static(x, sr, params):
-    """Same algorithm as Engine for parameters that do not change (and no bypass)."""
-    nch, n = x.shape
-    lo, hi = constrain_range(params.get('lowHz', 6000.0), params.get('highHz', 20000.0))
-    creme = min(max(float(params.get('creme', 0.4)), 0.0), 1.0)
-    mix = min(max(float(params.get('mix', 1.0)), 0.0), 1.0)
-    og = 10.0 ** (float(params.get('outputDb', 0.0)) / 20.0)
-    dry = 0.0 if params.get('delta', False) else 1.0
-    designer = SectionDesigner(sr)
-    secs = design_all(designer, G_MAX_DB * creme, lo, hi)
-    K = max(1, int(round(sr / CTRL_HZ)))
-    cream = cream_on()
-
-    def lift(sig):
-        added = np.zeros_like(sig)
-        s = sig.copy()
-        for d in secs:
-            if d['alpha'] == 0.0 and d['beta'] == 0.0:
-                continue
-            # delta filter: (B - A) / A
-            dl = lfilter(d['b'] - d['a'], d['a'], s, axis=1)
-            added += dl
-            s = s + dl
-        return added
-
-    air = lift(x)
-    heard = air
-    smooth_info = None
-    if cream:
-        # the leveller hears the lift of the input alone, exactly as without the stage
-        c, c_ticks = _leveller_static(heard, sr, K, n, ticks=True)
-        # the sheen: scaled by the amount, divided by the leveller's gain (so that the leveller does not move
-        # its level) and lifted by the same curve as everything else; at Creme = 0 nothing of it is added
-        sheen = sheen_static(x, sr, lo) * (creme / c)
-        air = air + lift(sheen)
-        air, smooth_info = _cream_static(x, air, sr, secs, K, creme, 1.0 if params.get('smooth', False) else 0.0,
-                                         mix=mix, c_ticks=c_ticks)
-        smooth_info['sheen'] = sheen
-    else:
-        if params.get('smooth', False):
-            air, smooth_info = _smooth_static(x, air, sr, secs, K)
-            if SM_LEVELLER_HEARS_SMOOTHED:
-                heard = air
-        c = _leveller_static(heard, sr, K, n)
-    y = (dry * x + mix * c * air) * og
-    info = dict(min_c=float(np.min(c)) if n else 1.0, c=c, air=air)
-    if smooth_info is not None:
-        info.update(smooth_info)
-    return y, info
-
-
-def _leveller_static(heard, sr, K, n, ticks=False):
-    """The leveller's gain per sample for the vectorised path (the same numbers as Engine).  With ticks, also
-    the gain each control tick ramps to (tick j: c_t[j + 1])."""
-    wb0, wb1, wp = weighting_coeffs(sr)
-    wv = lfilter([wb0, wb1], [1.0, -wp], heard, axis=1)
-    p = np.mean(wv * wv, axis=0)
-    k_rms = 1.0 - math.exp(-1.0 / (LEV_RMS_TAU * sr))
-    e = p
-    for _ in range(3):
-        e = lfilter([k_rms], [1.0, -(1.0 - k_rms)], e)
-    k_att = 1.0 - math.exp(-K / (LEV_ATT_TAU * sr))
-    k_rel = 1.0 - math.exp(-K / (LEV_REL_TAU * sr))
-    nt = (n + K - 1) // K
-    c_t = np.ones(nt + 1)
-    if np.max(e) > 10.0 ** ((LEV_THRESH_DB - 0.5 * LEV_KNEE_DB) / 10.0):
-        gr = 0.0
-        for j in range(nt):
-            env = e[j * K - 1] if j > 0 else 0.0
-            tgt = leveller_static(10.0 * math.log10(env + 1.0e-20))
-            gr += (k_att if tgt > gr else k_rel) * (tgt - gr)
-            if gr < 1.0e-7 and tgt == 0.0:
-                gr = 0.0
-            c_t[j + 1] = 10.0 ** (-gr / 20.0)
-    idx = np.arange(n)
-    j = idx // K
-    frac = (idx % K + 1) / K
-    c = c_t[j] + (c_t[j + 1] - c_t[j]) * frac
-    return (c, c_t) if ticks else c
-
-
-def _smooth_static(x, air, sr, secs, K):
-    """The Smooth stage for parameters that do not change, with Smooth on from the start:
-    the same numbers as Engine, with the filters vectorised.  Returns the smoothed added
-    signal and what the stage did (band signals, w per tick and per sample)."""
-    nch, n = air.shape
-    de = SmoothDesign(sr)
-    ctl = SmoothControl(de)
-    coefs = []
-    for d in secs:
-        coefs += [d['g'], d['k'], d['alpha'], d['beta']]
-    lift, most = de.lift(coefs)
-    bands = np.zeros((SM_BANDS, nch, n))            # what could be withheld
-    heard = np.zeros((SM_BANDS, nch, n))            # what the detector hears
-    for i in range(SM_BANDS):
-        if de.on[i]:
-            b, a = de.band[i].held_biquad()
-            bands[i] = lfilter(b, a, air, axis=1)
-            b, a = de.band[i].heard_biquad()
-            heard[i] = lfilter(b, a, air, axis=1)
-    b, a = de.body.heard_biquad()
-    body = lfilter(b, a, x, axis=1)
-    nt = (n + K - 1) // K                       # control ticks at samples 0, K, 2K, ...
-    whole = (n // K) * K
-    # mean square over each control period and over the channels; tick j hears period j - 1
-    power = np.zeros((nt + 1, SM_BANDS))
-    body_power = np.zeros(nt + 1)
-    if whole:
-        periods = (heard[:, :, :whole] ** 2).reshape(SM_BANDS, nch, whole // K, K)
-        power[1:1 + whole // K] = periods.mean(axis=(1, 3)).T
-        body_power[1:1 + whole // K] = (body[:, :whole] ** 2).reshape(nch, whole // K, K).mean(axis=(0, 2))
-    w_t = np.zeros((nt + 1, SM_BANDS))
-    prominence = np.zeros((nt, SM_BANDS))
-    brightness = np.zeros((nt, SM_BANDS))
-    wanted = np.zeros((nt, SM_BANDS))
-    for j in range(nt):
-        w_t[j + 1] = ctl.tick(power[j], body_power[j], lift, most)
-        prominence[j] = ctl.prominence
-        brightness[j] = ctl.brightness
-        wanted[j] = ctl.depth
-    idx = np.arange(n)
-    j = idx // K
-    frac = (idx % K + 1) / K
-    w = w_t[j] + (w_t[j + 1] - w_t[j]) * frac[:, None]        # (n, bands)
-    held = np.einsum('nb,bcn->cn', w, bands)
-    return air - held, dict(bands=bands, heard=heard, w=w, w_ticks=w_t[1:], prominence=prominence, brightness=brightness,
-                            depth=wanted, lift=lift, most=most, raw_air=air, design=de)
-
-
-def _cream_static(x, air, sr, secs, K, creme, smooth_depth, mix=1.0, c_ticks=None):
-    """The cream stage's bank for parameters that do not change: the same numbers as Engine, with
-    the filters vectorised.  air already holds the sheen.  Returns the added signal after the
-    density (and Smooth, when smooth_depth is 1) and what the stage did."""
-    nch, n = air.shape
-    de = SmoothDesign(sr)
-    ctl = CreamControl(de)
-    coefs = []
-    for d in secs:
-        coefs += [d['g'], d['k'], d['alpha'], d['beta']]
-    lift, most = de.lift(coefs)
-    bands = np.zeros((SM_BANDS, nch, n))            # each band's part of the added signal
-    heard = np.zeros((SM_BANDS, nch, n))            # what the detector hears
-    for i in range(SM_BANDS):
-        if de.on[i]:
-            b, a = de.band[i].held_biquad()
-            bands[i] = lfilter(b, a, air, axis=1)
-            b, a = de.band[i].heard_biquad()
-            heard[i] = lfilter(b, a, air, axis=1)
-    b, a = de.body.heard_biquad()
-    body = lfilter(b, a, x, axis=1)
-    nt = (n + K - 1) // K                       # control ticks at samples 0, K, 2K, ...
-    whole = (n // K) * K
-    power = np.zeros((nt + 1, SM_BANDS))
-    body_power = np.zeros(nt + 1)
-    if whole:
-        periods = (heard[:, :, :whole] ** 2).reshape(SM_BANDS, nch, whole // K, K)
-        power[1:1 + whole // K] = periods.mean(axis=(1, 3)).T
-        body_power[1:1 + whole // K] = (body[:, :whole] ** 2).reshape(nch, whole // K, K).mean(axis=(0, 2))
-    w_t = np.zeros((nt + 1, SM_BANDS))
-    c_t = np.ones(nt + 1)
-    m_t = np.ones((nt, SM_BANDS))
-    gain_t = np.ones((nt, SM_BANDS))
-    over = np.zeros((nt, SM_BANDS))
-    under_now = np.zeros((nt, SM_BANDS))
-    under_prog = np.zeros((nt, SM_BANDS))
-    depth = np.zeros((nt, SM_BANDS))
-    conf = np.ones((nt, SM_BANDS))
-    above_own = np.zeros((nt, SM_BANDS))
-    power_l = power.tolist()
-    body_l = body_power.tolist()
-    lift_l = [float(v) for v in lift]
-    for j in range(nt):
-        level = float(np.float32(c_ticks[j + 1])) if c_ticks is not None else 1.0
-        w_t[j + 1] = ctl.tick(power_l[j], body_l[j], lift_l, most, creme, smooth_depth, mix=mix, level=level)
-        c_t[j + 1] = ctl.common
-        m_t[j] = ctl.m
-        gain_t[j] = ctl.gain
-        over[j] = ctl.over
-        under_now[j] = ctl.under_now
-        under_prog[j] = ctl.under_prog
-        depth[j] = ctl.withheld
-        conf[j] = ctl.conf
-        above_own[j] = ctl.above_own
-    idx = np.arange(n)
-    j = idx // K
-    frac = (idx % K + 1) / K
-    w = w_t[j] + (w_t[j + 1] - w_t[j]) * frac[:, None]        # (n, bands)
-    common = c_t[j] + (c_t[j + 1] - c_t[j]) * frac
-    extra = np.einsum('nb,bcn->cn', w, bands)
-    return common * (air + extra), dict(bands=bands, heard=heard, w=w, w_ticks=w_t[1:], common=c_t[1:], m=m_t, gain=gain_t, over=over,
-                             under_now=under_now, under_prog=under_prog, depth=depth, lift=lift, most=most,
-                             raw_air=air, design=de, conf=conf, above_own=above_own)
-
-
-def process(x, sr, params, engine_path=False, return_info=False):
-    """Whole chain.  x: (channels, samples).  Latency: 0 samples at every sample rate."""
+def process(x, sr, params):
+    """Whole chain, through the Engine.  x: (channels, samples).  Latency: 0 samples at every sample rate."""
     x = np.asarray(x, dtype=np.float64)
     mono = (x.ndim == 1)
     if mono:
         x = x[None, :]
-    if engine_path or params.get('bypass', False) or params.get('delta', False):   # Delta's range filters live in the Engine
-        eng = Engine(sr, x.shape[0])
-        eng.set_params(params, snap=True)
-        y = eng.process_block(x)
-        info = dict(min_c=eng.min_c)
-    else:
-        y, info = _process_static(x, sr, params)
-    if mono:
-        y = y[0]
-    return (y, info) if return_info else y
+    eng = Engine(sr, x.shape[0])
+    eng.set_params(params, snap=True)
+    y = eng.process_block(x)
+    return y[0] if mono else y
 
 
 LATENCY_SAMPLES = 0     # at every sample rate

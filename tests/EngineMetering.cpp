@@ -570,12 +570,13 @@ CREME_TEST (meteringFollowsTheLift)
 
 CREME_TEST (meteringIsIndependentOfLevel)
 {
-    // The same noise 20 dB up and 20 dB down. At Creme 0 the output is the input, and the
-    // reading is a ratio. At 20 % the leveller is still below its knee at all three levels.
+    // The same noise 20 dB up and 20 dB down, at Creme 0, 20 % and 100 %: the reading is a ratio, and so is
+    // everything the engine does (there is no leveller any more, whose absolute threshold made a loud, bright
+    // input read lower at 100 %).
     const auto sampleRate = 48000.0;
     const auto numSamples = static_cast<int> (4.0 * sampleRate);
 
-    for (const auto creme : { 0.0f, 0.2f })
+    for (const auto creme : { 0.0f, 0.2f, 1.0f })
     {
         auto lowest = 1.0e9, highest = -1.0e9;
         std::string line;
@@ -593,18 +594,6 @@ CREME_TEST (meteringIsIndependentOfLevel)
 
         note ("Creme " + std::to_string (static_cast<int> (100.0f * creme)) + " %:" + line);
         CHECK_LESS (highest - lowest, 0.3);
-    }
-
-    // Where the level does change the sound, the meter says so: at 100 % the leveller eases
-    // the lift on a loud, bright input, and the reading comes down with it.
-    {
-        const auto quiet = lastSecond (sampleRate, withRange (1.0f, 10000.0f, 20000.0f),
-                                       pinkNoise (sampleRate, numSamples, -26.0, 1), pinkNoise (sampleRate, numSamples, -26.0, 2)).mean();
-        const auto loud = lastSecond (sampleRate, withRange (1.0f, 10000.0f, 20000.0f),
-                                      pinkNoise (sampleRate, numSamples, -6.0, 1), pinkNoise (sampleRate, numSamples, -6.0, 2)).mean();
-        note ("Creme 100 %:  -26 dBFS: " + text (quiet) + "  -6 dBFS: " + text (loud) + " (the leveller at work)");
-        CHECK_LESS (loud, quiet - 1.0);
-        CHECK_GREATER (loud, quiet - 6.0);
     }
 }
 

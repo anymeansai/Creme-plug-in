@@ -385,56 +385,71 @@ CREME_TEST (bypassBecomesExactMidStream)
     }
 }
 
-CREME_TEST (channelsAreSeparateButLevelledTogether)
+CREME_TEST (channelsAreSeparateButCrushedTogether)
 {
     auto params = defaults();
     params.creme = 1.0f;
 
-    const auto prepareAndRun = [&] (juce::AudioBuffer<float>& buffer, bool creamStage)
+    const auto prepareAndRun = [&] (juce::AudioBuffer<float>& buffer)
     {
         creme::Engine engine;
-        engine.setCreamStage (creamStage);
         engine.prepare (48000.0, 512, buffer.getNumChannels());
         test::processInBlocks (engine, buffer, params, 512);
     };
 
-    // 1. Quiet, unrelated signals left and right (the leveller is idle). Before the cream
-    //    stage, each side is exactly what a mono engine makes of it: nothing leaks across.
-    //    With the stage, its detection is linked as well (one control for both sides), so
-    //    the sides differ from mono engines, but only in their gains: a side that is the
-    //    same as the other still gets exactly what a mono engine gives it (EngineCream.cpp).
+    // 1. The same signal on both sides is exactly what a mono engine makes of it.
     {
-        const auto left = noise (9600, 0.01, 3), right = noise (9600, 0.01, 4);
-        auto stereo = test::toStereo (left, right);
-        auto monoLeft = test::toBuffer (left, 1), monoRight = test::toBuffer (right, 1);
-        prepareAndRun (stereo, false);
-        prepareAndRun (monoLeft, false);
-        prepareAndRun (monoRight, false);
-
-        CHECK_LESS (test::largestDifference (stereo, 0, monoLeft, 0), 1.0e-9);
-        CHECK_LESS (test::largestDifference (stereo, 1, monoRight, 0), 1.0e-9);
+        const auto signal = noise (9600, 0.2, 3);
+        auto stereo = test::toStereo (signal, signal);
+        auto mono = test::toBuffer (signal, 1);
+        prepareAndRun (stereo);
+        prepareAndRun (mono);
+        CHECK_LESS (test::largestDifference (stereo, 0, mono, 0), 1.0e-6);
+        CHECK_LESS (test::largestDifference (stereo, 1, mono, 0), 1.0e-6);
     }
 
-    const auto prepareAndRunAsItIs = [&] (juce::AudioBuffer<float>& buffer) { prepareAndRun (buffer, true); };
-
-    // 2. A loud left and a silent right: the right stays silent.
+    // 2. A loud left and a silent right: the right stays silent (the link moves gains, it never
+    //    moves a signal across).
     const auto loud = noise (9600, 0.9, 5);
     const std::vector<float> silent (9600, 0.0f);
     auto leftOnly = test::toStereo (loud, silent);
-    prepareAndRunAsItIs (leftOnly);
+    prepareAndRun (leftOnly);
     CHECK_LESS (test::peakDb (leftOnly.getReadPointer (1), 9600), -199.0);   // exact zeros read as -200
 
-    // 3. The leveller listens to both sides alike: the same loud signal on the right only
-    //    is treated exactly as it was on the left only.
-    auto rightOnly = test::toStereo (silent, loud);
-    prepareAndRunAsItIs (rightOnly);
-    CHECK_LESS (test::largestDifference (leftOnly, 0, rightOnly, 1), 1.0e-9);
+    // 3. The crush listens to both sides alike: the same bursts on the right only are treated exactly
+    //    as they were on the left only.
+    std::vector<float> bursts (19200, 0.0f);
+    {
+        const auto source = noise (19200, 0.9, 7);
 
-    // ...and it is working: the loud signal gets less lift than a mono engine without
-    // the other (silent) channel would give it. Half the mean power is 3 dB less level.
-    auto mono = test::toBuffer (loud, 1);
-    prepareAndRunAsItIs (mono);
-    CHECK_GREATER (test::largestDifference (leftOnly, 0, mono, 0, 4800), 1.0e-3);
+        for (int i = 0; i < 19200; ++i)
+            if (i % 4800 >= 2400 && i % 4800 < 2400 + 480)
+                bursts[static_cast<size_t> (i)] = source[static_cast<size_t> (i)];
+    }
+
+    const std::vector<float> quiet (bursts.size(), 0.0f);
+    auto burstsLeft = test::toStereo (bursts, quiet), burstsRight = test::toStereo (quiet, bursts);
+    prepareAndRun (burstsLeft);
+    prepareAndRun (burstsRight);
+    CHECK_LESS (test::largestDifference (burstsLeft, 0, burstsRight, 1), 1.0e-9);
+
+    // 4. And it is one gain for both sides: a burst on the left crushes what is added on the right too,
+    //    which a mono engine on the right alone would not do.
+    {
+        const auto steady = noise (19200, 0.05, 6);
+
+        auto both = test::toStereo (bursts, steady);
+        auto rightAlone = test::toBuffer (steady, 1);
+        prepareAndRun (both);
+        prepareAndRun (rightAlone);
+        CHECK_GREATER (test::largestDifference (both, 1, rightAlone, 0, 2400), 1.0e-4);
+        double before = 0.0;   // before the first burst, the same
+
+        for (int i = 0; i < 2400; ++i)
+            before = std::max (before, std::abs (static_cast<double> (both.getSample (1, i)) - static_cast<double> (rightAlone.getSample (0, i))));
+
+        CHECK_LESS (before, 1.0e-6);
+    }
 }
 
 CREME_TEST (resetGivesAFreshEngine)
@@ -452,7 +467,7 @@ CREME_TEST (resetGivesAFreshEngine)
     const auto input = noise (9600, 0.9, 9);
 
     // A used engine after reset() behaves exactly like a new one: no leftover filter or
-    // leveller state, and the new settings apply from the first sample without a glide.
+    // crush state, and the new settings apply from the first sample without a glide.
     {
         creme::Engine used;
         used.prepare (48000.0, 512, 2);

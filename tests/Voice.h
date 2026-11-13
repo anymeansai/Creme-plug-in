@@ -1,8 +1,8 @@
 #pragma once
 
 // A synthetic voice for the tests: a vowel with a top a given number of dB under the pink balance of its
-// body, hard "s" sounds before each phrase and a breath after it (see makeVoice). EngineCream.cpp measures
-// the cream stage on it, EngineSmooth.cpp Smooth.
+// body, hard "s" sounds before each phrase and a breath after it (see makeVoice). EngineCrush.cpp measures
+// the crush on it, EngineSmooth.cpp Smooth.
 
 #include "Measure.h"
 

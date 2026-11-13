@@ -25,7 +25,7 @@ CREME_TEST (deltaIsWhatIsAddedInsideTheRange)
 {
     // Delta plays what is added, kept to the range that is set. Inside the range it is the
     // difference between the output and the dry signal: the mix scales it, the output gain
-    // applies to it, and the leveller works as it does without Delta. Outside the range,
+    // applies to it, and the crush works as it does without Delta. Outside the range,
     // where that difference is only the phase turn an equaliser leaves around its band and
     // not a lift, Delta is silent.
     struct Setting { float creme, lowHz, highHz, mix, outputDb; };

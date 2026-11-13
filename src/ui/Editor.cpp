@@ -28,8 +28,8 @@ namespace
         constexpr int headerCentreY = 40;           // logo, Delta button, "Active" switch, help and settings buttons
         constexpr int controlsTop = 62;             // everything below here dims when bypassed
         constexpr int mainKnobCentreY = 190;
-        constexpr int rangeTop = 330;
-        constexpr int balanceTop = 440;             // BALANCE, just under the range's read-out
+        constexpr int rangeTop = 324;
+        constexpr int balanceTop = 444;             // BALANCE, just under the range's read-out
         constexpr int smallKnobCentreY = 549;
         constexpr int smallKnobSpacing = 160;       // between the centres of Mix and Output
         constexpr int settingsButtonSize = 28;      // the help and Delta buttons are the same size
@@ -121,8 +121,11 @@ namespace
         BALANCE's and Smooth's lights' tooltips carry a live number, which changes several
         times a second while music plays. juce::TooltipWindow starts its wait again whenever
         the text under the pointer changes, so on its own it would never show them. While no
-        tip is up, this keeps the text a component had when the pointer came to it, for as
+        tip is up, this keeps the text such a read-out had when the pointer came to it, for as
         long as it has one; once the tip is up, the tip follows the text.
+
+        Only the read-outs that follow the meter are held like this. Elsewhere a different text
+        means a different place, such as the range's two zones, and the tip follows the pointer.
     */
     class Tooltips final : public juce::TooltipWindow
     {
@@ -132,6 +135,13 @@ namespace
         juce::String getTipFor (juce::Component& c) override
         {
             const auto tip = juce::TooltipWindow::getTipFor (c);
+
+            if (dynamic_cast<ui::MeterView*> (&c) == nullptr)
+            {
+                heldFor = nullptr;
+                held.clear();
+                return tip;
+            }
 
             if (! isVisible() && &c == heldFor.getComponent() && held.isNotEmpty() && tip.isNotEmpty())
                 return held;
@@ -174,7 +184,7 @@ namespace
             smoothActivity.setComponentID ("smooth-activity");
 
             cremeKnob.setTitle (juce::String::fromUTF8 ("Cr\xc3\xa8me"));
-            cremeKnob.setHelpText ("How much air is added.");
+            cremeKnob.setHelpText ("How much of the smoothed top is blended in.");
             mixKnob.setTitle ("Mix");
             mixKnob.setHelpText ("Balance between the dry and the enhanced signal.");
             outputKnob.setTitle ("Output");

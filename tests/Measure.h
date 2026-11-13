@@ -146,18 +146,15 @@ inline double peakDb (const float* samples, int numSamples)
 /** Steady-state gain in dB at one frequency: a sine goes in, the level of the
     same frequency coming out is compared with the level that went in.
 
-    With the cream stage a lone sine is not the curve: the stage judges every band against
-    the body of the signal, and a sine is all top or all body. Where the curve itself is the
-    point, measure it with pinkResponseDb(), or with this and creamStage false (the lift as
-    it was before the stage, which is the curve the stage keeps for a pink balance). */
+    A steady sine is not crushed (its envelope is flat), so this is the curve, times the
+    crush's makeup (0.045 dB on what is added). */
 inline double gainDbAt (const creme::EngineParams& params, double sampleRate, double frequency,
-                        double levelDb = -40.0, int numChannels = 2, int blockSize = 512, bool creamStage = true)
+                        double levelDb = -40.0, int numChannels = 2, int blockSize = 512)
 {
     const auto settle  = static_cast<int> (0.30 * sampleRate);
     const auto measure = static_cast<int> (0.20 * sampleRate);
 
     creme::Engine engine;
-    engine.setCreamStage (creamStage);
     engine.prepare (sampleRate, blockSize, numChannels);
     engine.setParams (params);
     engine.reset();
@@ -252,14 +249,13 @@ inline std::vector<std::complex<double>> spectrumOf (const float* samples, int o
     gets it. */
 inline std::vector<std::complex<double>> probeResponse (const creme::EngineParams& params, double sampleRate,
                                                         const std::vector<double>& frequencies, double levelDb = -40.0,
-                                                        bool creamStage = true, double tiltDb = 0.0, int numChannels = 2)
+                                                        double tiltDb = 0.0, int numChannels = 2)
 {
     const auto order = probeOrder (sampleRate);
     const auto size = 1 << order;
     const auto input = periodicNoise (order, sampleRate, 17, levelDb, tilted (tiltDb));
 
     creme::Engine engine;
-    engine.setCreamStage (creamStage);
     engine.prepare (sampleRate, 512, numChannels);
     engine.setParams (params);
     engine.reset();
@@ -298,11 +294,11 @@ inline std::vector<std::complex<double>> probeResponse (const creme::EngineParam
 /** probeResponse() in dB: the curve a pink-balanced input gets, at each frequency. */
 inline std::vector<double> pinkResponseDb (const creme::EngineParams& params, double sampleRate,
                                            const std::vector<double>& frequencies, double levelDb = -40.0,
-                                           bool creamStage = true, double tiltDb = 0.0)
+                                           double tiltDb = 0.0)
 {
     std::vector<double> out;
 
-    for (const auto& h : probeResponse (params, sampleRate, frequencies, levelDb, creamStage, tiltDb))
+    for (const auto& h : probeResponse (params, sampleRate, frequencies, levelDb, tiltDb))
         out.push_back (gainToDb (std::abs (h)));
 
     return out;

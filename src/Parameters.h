@@ -21,15 +21,17 @@ namespace id
 }
 
 // Main amount
-// The defaults sit where published mixing and mastering advice puts an "air" lift: a shelf
-// from about 10 kHz, a couple of decibels (20 % is 2.2 dB). See "How to use" in the README.
+// The default is a couple of decibels (20 % is 2.2 dB), where published mixing and mastering
+// advice puts a top-end lift. See "How to use" in the README.
 inline constexpr float cremeMin = 0.0f, cremeMax = 100.0f, cremeDefault = 20.0f;
 
 // Frequency range. Both edges share one logarithmic track in the editor
 // (trackMinHz..trackMaxHz); the high edge at its maximum means "open top":
-// everything above the low edge is enhanced.
-inline constexpr float lowFreqMin  = 1000.0f, lowFreqMax  = 16000.0f, lowFreqDefault  = 10000.0f;
-inline constexpr float highFreqMin = 2000.0f, highFreqMax = 20000.0f, highFreqDefault = 20000.0f;
+// everything above the low edge is enhanced. A new instance starts on the CREAM zone,
+// 4 to 16 kHz, the band the parallel "crushed top" technique keeps on its parallel bus.
+// (Saved sessions keep their own values.)
+inline constexpr float lowFreqMin  = 1000.0f, lowFreqMax  = 16000.0f, lowFreqDefault  = 4000.0f;
+inline constexpr float highFreqMin = 2000.0f, highFreqMax = 20000.0f, highFreqDefault = 16000.0f;
 inline constexpr float trackMinHz  = lowFreqMin, trackMaxHz = highFreqMax;
 
 /** The high edge is always kept at least this factor above the low edge. */

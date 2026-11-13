@@ -3,6 +3,7 @@
 #include "Parameters.h"
 
 #include <cmath>
+#include <initializer_list>
 #include <utility>
 
 namespace creme::ui
@@ -17,18 +18,32 @@ namespace
     constexpr float tickTop = 50.0f;
     constexpr float tickLength = 4.0f;
     constexpr float tickLabelCentreY = 63.0f;
-    constexpr float readoutCentreY = 87.0f;
+    constexpr float readoutCentreY = 97.0f;
     constexpr float readoutGrab = 9.0f;         // how far from the read-out's text a double-click still counts
     constexpr int fieldHeight = 18;             // the field a value is typed in: down to the component's lower edge
     constexpr float fieldPadding = 8.0f;        // either side of the longest value it has to hold
     constexpr float fieldGap = 3.0f;            // between the field and where the value it stands in for began or ended
     const char* const longestValue = "12.5 kHz";
 
+    // The CREAM zone: a bracket under the scale, its ends turned up towards it, and the
+    // zone's name in a gap in the middle. UTF-8: \xe2\x80\x93 is an en dash, \xc2\xa0 a
+    // space that a line never breaks at.
+    constexpr float creamCentreY = 77.0f;       // the bracket's line, and the name centred on it
+    constexpr float creamHookHeight = 5.0f;     // how far its ends turn up
+    constexpr float creamLineWidth = 1.25f;
+    constexpr float creamCornerRadius = 2.0f;
+    constexpr float creamLabelGap = 5.0f;       // between the name and the line on either side
+    const char* const creamLabel = "CREAM";
+    const char* const creamTooltip = "The creamy zone (about 4\xe2\x80\x93" "16\xc2\xa0kHz): set the range here for a smooth, silky top.";
+    const char* const creamDescription = "The creamy zone, about 4 to 16 kHz: set the range here for a smooth, silky top.";
+
     // The AIR zone
     constexpr float airBandHeight = 12.0f;      // the tint on the track, centred on it
     constexpr float airLabelCentreY = 21.0f;    // "AIR", over the middle of the zone
     const char* const airLabel = "AIR";
-    const char* const airTooltip = "Where engineers usually add air: start the low handle at 10\xe2\x80\x93" "12\xc2\xa0kHz.";
+    const char* const airTooltip = "Air only (10\xe2\x80\x93" "20\xc2\xa0kHz): move the low handle up here to add air "
+                                   "without touching the upper mids.";
+    const char* const airDescription = "Air only, 10 to 20 kHz: move the low handle up here to add air without touching the upper mids.";
 
     constexpr float handleHitRadius = metrics::thumbDiameter * 0.5f + 5.0f;
     constexpr float grabBand = 13.0f;           // how far above or below the track the pointer still acts on it
@@ -139,6 +154,30 @@ private:
 };
 
 //==============================================================================
+/** Stands in for one of the marked zones towards assistive technology: an invisible child
+    over the zone that reads as a piece of text. Like the zone, it takes no clicks.
+*/
+class RangeSlider::ZoneProxy final : public juce::Component
+{
+public:
+    ZoneProxy (const juce::String& name, const juce::String& text)
+    {
+        setTitle (name);
+        setDescription (text);
+        setInterceptsMouseClicks (false, false);
+        setWantsKeyboardFocus (false);
+    }
+
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
+    }
+
+private:
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZoneProxy)
+};
+
+//==============================================================================
 /** The field in which a value is typed for one edge. It is set up like the one that the
     knobs' values open, and the look-and-feel draws it the same.
 
@@ -201,10 +240,10 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
     jassert (lowParameter != nullptr && highParameter != nullptr);
 
     setTitle ("Range");
-    setHelpText ("The frequency band that is enhanced. Drag a handle to move one edge, drag the bar between "
-                 "the handles to move both, double-click a handle or the read-out to type a value, "
-                 "double-click the track to reset. The AIR zone marks 10 to 20 kHz, where engineers usually "
-                 "add air; the low handle usually starts at 10 to 12 kHz.");
+    setHelpText ("The part of the top that is smoothed and blended in. Drag a handle to move one edge, drag the "
+                 "bar between the handles to move both, double-click a handle or the read-out to type a value, "
+                 "double-click the track to reset. Two zones are marked: CREAM, about 4 to 16 kHz, for a smooth, "
+                 "silky top, and AIR, 10 to 20 kHz, for air only.");
     setWantsKeyboardFocus (false);
 
     lowProxy = std::make_unique<EdgeProxy> (*this, false);
@@ -213,6 +252,18 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
     highProxy->setTitle (highParameter != nullptr ? highParameter->getName (64) : juce::String ("Range High"));
     addAndMakeVisible (*lowProxy);
     addAndMakeVisible (*highProxy);
+
+    creamProxy = std::make_unique<ZoneProxy> ("CREAM zone", creamDescription);
+    airProxy = std::make_unique<ZoneProxy> ("AIR zone", airDescription);
+    addAndMakeVisible (*creamProxy);
+    addAndMakeVisible (*airProxy);
+
+    // Screen readers go through the two edges first, then the zones, CREAM before AIR.
+    // (None of them takes the keyboard focus.)
+    auto readingOrder = 0;
+
+    for (auto* proxy : std::initializer_list<juce::Component*> { lowProxy.get(), highProxy.get(), creamProxy.get(), airProxy.get() })
+        proxy->setExplicitFocusOrder (++readingOrder);
 
     if (lowParameter != nullptr && highParameter != nullptr)
     {
@@ -318,6 +369,18 @@ RangeSlider::Part RangeSlider::getReadoutHalfAt (juce::Point<float> position) co
     return position.x < (text.lowRight + text.highLeft) * 0.5f ? Part::low : Part::high;
 }
 
+juce::Rectangle<float> RangeSlider::getCreamZoneArea() const noexcept
+{
+    // The bracket and its name, with a little room around them. The scale above and the
+    // read-out below stay outside.
+    const auto left = xForProportion (proportionOf (creamZoneLowHz)) - 6.0f;
+    const auto right = xForProportion (proportionOf (creamZoneHighHz)) + 6.0f;
+    const auto top = creamCentreY - creamHookHeight - 3.0f;
+    const auto bottom = creamCentreY + skin.getType (TextRole::tick).capHeight * 0.5f + 4.0f;
+
+    return { left, top, right - left, bottom - top };
+}
+
 juce::Rectangle<float> RangeSlider::getAirZoneArea() const noexcept
 {
     // From the top of its name to just below the tint, over the whole zone.
@@ -333,18 +396,33 @@ juce::String RangeSlider::getTooltip()
     if (draggedPart != Part::none || ! isMouseOver (false))
         return {};
 
-    const auto position = getMouseXYRelative().toFloat();
+    switch (getZoneAt (getMouseXYRelative().toFloat()))
+    {
+        case Zone::cream:   return getCreamZoneTooltip();
+        case Zone::air:     return getAirZoneTooltip();
+        case Zone::none:    break;
+    }
 
-    if (! getAirZoneArea().contains (position))
-        return {};
+    return {};
+}
+
+RangeSlider::Zone RangeSlider::getZoneAt (juce::Point<float> position) const noexcept
+{
+    if (getCreamZoneArea().contains (position))
+        return Zone::cream;
 
     // On a handle, the handle is what the pointer is about.
     const auto part = getPartAt (position);
 
-    if (part == Part::low || part == Part::high)
-        return {};
+    if (getAirZoneArea().contains (position) && part != Part::low && part != Part::high)
+        return Zone::air;
 
-    return getAirZoneTooltip();
+    return Zone::none;
+}
+
+juce::String RangeSlider::getCreamZoneTooltip()
+{
+    return juce::String::fromUTF8 (creamTooltip);
 }
 
 juce::String RangeSlider::getAirZoneTooltip()
@@ -595,11 +673,18 @@ void RangeSlider::resized()
 {
     updateProxies();
     placeValueEditor();
+
+    if (creamProxy != nullptr)
+        creamProxy->setBounds (getCreamZoneArea().getSmallestIntegerContainer());
+
+    if (airProxy != nullptr)
+        airProxy->setBounds (getAirZoneArea().getSmallestIntegerContainer());
 }
 
 void RangeSlider::lookAndFeelChanged()
 {
     hideValueEditor (false);    // it was set in the type of the look that has gone
+    resized();                  // the zones' areas depend on the type's measurements
 }
 
 std::unique_ptr<juce::AccessibilityHandler> RangeSlider::createAccessibilityHandler()
@@ -852,6 +937,38 @@ void RangeSlider::paint (juce::Graphics& g)
         g.fillRect (lineX, tickTop, line, tickLength);
 
         skin.drawText (g, TextRole::tick, mark.text, x, tickLabelCentreY,
+                       juce::Justification::horizontallyCentred, theme.soft);
+    }
+
+    // The CREAM zone: a bracket under the scale, its ends turned up towards it, with its name
+    // in the middle. Its line lies on whole physical pixels, as the ticks do.
+    {
+        const auto thickness = Skin::snapToPixels (g, creamLineWidth);
+        const auto onPixels = [pixelScale, thickness] (float centre)
+        {
+            return std::round ((centre - thickness * 0.5f) * pixelScale) / pixelScale + thickness * 0.5f;
+        };
+
+        const auto zoneLeft = onPixels (xForProportion (proportionOf (creamZoneLowHz)));
+        const auto zoneRight = onPixels (xForProportion (proportionOf (creamZoneHighHz)));
+        const auto middle = (zoneLeft + zoneRight) * 0.5f;
+        const auto halfGap = skin.getTextWidth (TextRole::tick, creamLabel) * 0.5f + creamLabelGap;
+        const auto lineY = onPixels (creamCentreY);
+        const auto hookTop = lineY - creamHookHeight;
+
+        juce::Path bracket;
+        bracket.startNewSubPath (zoneLeft, hookTop);
+        bracket.lineTo (zoneLeft, lineY);
+        bracket.lineTo (middle - halfGap, lineY);
+        bracket.startNewSubPath (middle + halfGap, lineY);
+        bracket.lineTo (zoneRight, lineY);
+        bracket.lineTo (zoneRight, hookTop);
+
+        g.setColour (skin.getAccent().withAlpha (theme.creamZone));
+        g.strokePath (bracket.createPathWithRoundedCorners (creamCornerRadius),
+                      juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        skin.drawText (g, TextRole::tick, creamLabel, middle, creamCentreY,
                        juce::Justification::horizontallyCentred, theme.soft);
     }
 

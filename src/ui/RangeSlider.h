@@ -17,10 +17,14 @@ namespace creme::ui
       - double-click a handle, or its half of the read-out, to type a value for that edge;
       - double-click the track to reset both edges to their defaults.
 
-    The track marks the AIR zone, 10 to 20 kHz, where engineers usually add air, with its
-    first part (10 to 12 kHz, where the low handle usually starts) a little stronger. It is
-    only drawn: it takes no clicks of its own and never moves a handle. While the pointer
-    rests on it, away from the handles, its tooltip says what it is.
+    Two zones are marked on it, and they overlap from 10 to 16 kHz:
+      - CREAM, about 4 to 16 kHz, where the range sits for a smooth, silky top (and where a
+        new instance starts): a bracket under the scale, with its name in the middle;
+      - AIR, 10 to 20 kHz, for air only: a tint around the track with its name over it, its
+        first part (10 to 12 kHz, where the low handle usually starts for air) a little stronger.
+    They are only drawn: they take no clicks, drags or wheel movements of their own and never
+    move a handle. While the pointer rests on one, away from the handles, its tooltip says
+    what it is, and screen readers find each as a piece of text inside the control.
 
     Every change goes through a juce::ParameterAttachment with a begin/end gesture,
     so host automation and undo behave. The control always draws a legal range, even
@@ -34,12 +38,16 @@ public:
     RangeSlider (Skin&, juce::AudioProcessorValueTreeState&);
     ~RangeSlider() override;
 
+    /** The CREAM zone, in Hz. */
+    static constexpr float creamZoneLowHz = 4000.0f;
+    static constexpr float creamZoneHighHz = 16000.0f;
+
     /** The AIR zone, in Hz, and the part of it where the low handle usually starts. */
     static constexpr float airZoneLowHz = 10000.0f;
     static constexpr float airZoneHighHz = 20000.0f;
     static constexpr float airStartHighHz = 12000.0f;
 
-    static constexpr int preferredHeight = 96;
+    static constexpr int preferredHeight = 106;
 
     /** Opens a field for typing a value for one edge, in place of that edge's half of the
         read-out, as a double-click on its handle does. Return applies what was typed, as
@@ -50,10 +58,11 @@ public:
     /** Closes that field. What was typed is applied if asked for, and otherwise forgotten. */
     void hideValueEditor (bool applyTypedValue);
 
-    /** The AIR zone's tooltip while the pointer rests on the zone and not on a handle; otherwise nothing. */
+    /** The tooltip of the zone the pointer rests on, if it is not on a handle; otherwise nothing. */
     juce::String getTooltip() override;
 
-    /** What the AIR zone's tooltip says. */
+    /** What the zones' tooltips say. */
+    static juce::String getCreamZoneTooltip();
     static juce::String getAirZoneTooltip();
 
     void paint (juce::Graphics&) override;
@@ -72,9 +81,11 @@ public:
 
 private:
     enum class Part { none, low, high, bar };
+    enum class Zone { none, cream, air };
 
     class EdgeProxy;
     friend class EdgeProxy;
+    class ZoneProxy;
     class ValueEditor;
 
     struct Range { float low, high; };
@@ -94,7 +105,9 @@ private:
     Part getNearestHandle (float x) const noexcept;
     ReadoutSpan getReadoutSpan() const;
     Part getReadoutHalfAt (juce::Point<float>) const;
+    juce::Rectangle<float> getCreamZoneArea() const noexcept;
     juce::Rectangle<float> getAirZoneArea() const noexcept;
+    Zone getZoneAt (juce::Point<float>) const noexcept;
 
     // Legal values
     float snapLow (float hz) const noexcept;
@@ -138,6 +151,7 @@ private:
     juce::Time lastWheelTime;               // of the last wheel movement that was for an edge
 
     std::unique_ptr<EdgeProxy> lowProxy, highProxy;
+    std::unique_ptr<ZoneProxy> creamProxy, airProxy;
     std::unique_ptr<ValueEditor> valueEditor;   // there only while a value is being typed
     bool valueTyped = false;                    // whether its text has been touched
 

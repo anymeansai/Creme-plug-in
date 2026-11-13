@@ -59,6 +59,7 @@ namespace
         t.balanceZone = 0.16f;
         t.balanceZoneLit = 0.34f;
         t.balanceZoneEdge = 0.45f;
+        t.creamZone = 0.8f;
         t.airZone = 0.13f;
         t.airZoneStart = 0.26f;
         t.smoothActivityDim = 0.28f;
@@ -121,6 +122,7 @@ namespace
         t.balanceZone = 0.22f;
         t.balanceZoneLit = 0.45f;
         t.balanceZoneEdge = 0.4f;
+        t.creamZone = 0.95f;
         t.airZone = 0.2f;
         t.airZoneStart = 0.4f;
         t.smoothActivityDim = 0.3f;
@@ -183,6 +185,7 @@ namespace
         t.balanceZone = 0.14f;
         t.balanceZoneLit = 0.3f;
         t.balanceZoneEdge = 0.4f;
+        t.creamZone = 0.7f;
         t.airZone = 0.12f;
         t.airZoneStart = 0.24f;
         t.smoothActivityDim = 0.3f;

@@ -24,29 +24,36 @@ namespace
 
     const char* const heading = "HOW TO USE";
 
-    /** One step: its lead-in, in the stronger weight, and the rest. UTF-8: \xe2\x80\x93 is
-        an en dash, and \xc2\xa0 a space that a line never breaks at.
+    /** One paragraph: its lead-in, in the stronger weight, and the rest. UTF-8: \xe2\x80\x93
+        is an en dash, and \xc2\xa0 a space that a line never breaks at.
     */
     struct Step { const char* lead; const char* rest; };
 
+    /** What Crème does, before the steps: the parallel "crushed top" technique, in one plug-in. */
+    constexpr Step intro =
+    {
+        "No parallel bus needed.",
+        "Cr\xc3\xa8me takes the top of the track, crushes its spiky peaks like a very fast limiter and "
+        "blends that smooth copy under the original: the top gets fuller and silkier, not harsher, "
+        "and the transients stay as they were."
+    };
+
     constexpr Step steps[] =
     {
-        { "Fix first, add air last.",
-          "After compression and de-essing, on a vocal, a bus or the mix." },
+        { "Put it last,",
+          "after compression and de-essing, on any track, a bus or the master." },
+        { "Set the Range on CREAM",
+          "(4\xe2\x80\x93" "16\xc2\xa0kHz) for a silky top, or move the low handle up to AIR "
+          "(10\xe2\x80\x93" "20\xc2\xa0kHz) for air only." },
         { "Use little.",
           "Each 10\xc2\xa0% is about 1\xc2\xa0" "dB. 10\xe2\x80\x93" "20\xc2\xa0% on a mix or master, "
-          "15\xe2\x80\x93" "30\xc2\xa0% on a vocal." },
-        { "Start the air at 10\xe2\x80\x93" "12\xc2\xa0kHz,",
-          "where the marked AIR zone begins, with the low Range handle. Bright source or spitty s sounds: "
-          "14\xe2\x80\x93" "16\xc2\xa0kHz. Below 8\xc2\xa0kHz: use less." },
-        { "Lift a band instead",
-          "by pulling the high handle down." },
-        { "Watch BALANCE under the range:",
-          "stop adding air when the marker reaches the middle; past it the top is getting harsh." },
+          "15\xe2\x80\x93" "30\xc2\xa0% on a vocal or one instrument." },
+        { "Watch BALANCE:",
+          "stop turning up once it reads BALANCED; past it the top is getting harsh." },
         { "Turn Smooth on",
           "to keep the lift off anything already harsh. Its lights show how much it is holding back." },
         { "Press the triangle (Delta)",
-          "to hear only what is added." },
+          "to hear the crushed top on its own, like soloing a parallel bus." },
         { "Match the level",
           "with Output, then compare with Active." }
     };
@@ -57,9 +64,10 @@ namespace
     juce::String plainText()
     {
         juce::String all;
+        all << juce::String::fromUTF8 (intro.lead) << " " << juce::String::fromUTF8 (intro.rest);
 
         for (size_t i = 0; i < std::size (steps); ++i)
-            all << (i > 0 ? "\n" : "") << static_cast<int> (i + 1) << ". "
+            all << "\n" << static_cast<int> (i + 1) << ". "
                 << juce::String::fromUTF8 (steps[i].lead) << " " << juce::String::fromUTF8 (steps[i].rest);
 
         return all.replaceCharacter (noBreakSpace, ' ');
@@ -183,17 +191,22 @@ void HelpPanel::layOutText()
         float advance;      // from its start to the start of the next word on the same line
     };
 
-    const auto left = marginX + textIndent;
-    const auto fullWidth = static_cast<float> (getWidth()) - marginX - left;
     auto top = textTop;
 
     std::vector<Word> words;
 
-    for (size_t i = 0; i < std::size (steps); ++i)
+    // The introduction first, across the page from the heading's edge; then the numbered
+    // steps, with their numbers hanging in front of their text.
+    for (size_t i = 0; i <= std::size (steps); ++i)
     {
+        const auto isIntro = i == 0;
+        const auto& step = isIntro ? intro : steps[i - 1];
+        const auto left = isIntro ? marginX : marginX + textIndent;
+        const auto fullWidth = static_cast<float> (getWidth()) - marginX - left;
+
         words.clear();
 
-        for (const auto& [part, type] : { std::pair (steps[i].lead, &strong), std::pair (steps[i].rest, &body) })
+        for (const auto& [part, type] : { std::pair (step.lead, &strong), std::pair (step.rest, &body) })
         {
             const auto space = juce::GlyphArrangement::getStringWidth (type->font, " ");
 
@@ -249,11 +262,16 @@ void HelpPanel::layOutText()
         }
 
         const auto baseline = top + (lineHeight + body.capHeight) * 0.5f;
-        const auto number = juce::String (static_cast<int> (i + 1)) + ".";
 
-        numerals.addLineOfText (body.font, number,
-                                left - numeralGap - (juce::GlyphArrangement::getStringWidth (body.font, number) - body.tracking),
-                                baseline);
+        if (! isIntro)
+        {
+            const auto number = juce::String (static_cast<int> (i)) + ".";
+
+            numerals.addLineOfText (body.font, number,
+                                    left - numeralGap - (juce::GlyphArrangement::getStringWidth (body.font, number) - body.tracking),
+                                    baseline);
+        }
+
         setLines (width, baseline, &text);
 
         top += lineHeight * (static_cast<float> (lines) + stepSpacing);

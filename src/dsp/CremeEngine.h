@@ -54,10 +54,10 @@ public:
     /** Constant latency in samples at the prepared sample rate. The design has none. */
     int getLatencySamples() const noexcept;
 
-    /** The cream stage (density and sheen) is part of the chain unless this turns it off.
-        Off, the engine is exactly what it was before the stage, for comparisons in the tests;
-        the plug-in never turns it off. Takes effect at the next prepare() or reset(). */
-    void setCreamStage (bool enabled) noexcept;
+    /** The crush is part of the chain unless this turns it off: then what is added gets no gain at all (no
+        makeup either), which is the plain lift, for comparisons in the tests. The plug-in never turns it off.
+        Takes effect at the next prepare() or reset(). */
+    void setCrush (bool enabled) noexcept;
 
     /** Turns the measurement behind getMetering() on or off. Any thread (an atomic flag);
         it takes effect within one control period of process(). While it is off the

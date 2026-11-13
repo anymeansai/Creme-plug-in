@@ -25,7 +25,7 @@ namespace
 
     constexpr float nothingHeldBack = 0.05f;    // dB; less than this is nothing
 
-    const char* const idleTooltip = "Smooth holds back air where the track is already bright or harsh. "
+    const char* const idleTooltip = "Smooth holds back the lift where the track is already bright or harsh. "
                                     "These lights show how much while audio plays.";
 
     float clamp01 (float x) noexcept    { return juce::jlimit (0.0f, 1.0f, x); }
@@ -51,7 +51,7 @@ SmoothActivity::SmoothActivity (Skin& skinToUse, MeterSource* meterSource)
       skin (skinToUse)
 {
     setTitle ("Smooth activity");
-    setDescription ("How much air Smooth is holding back right now, where the track is already bright or harsh.");
+    setDescription ("How much lift Smooth is holding back right now, where the track is already bright or harsh.");
     setSize (width, height);
     setVisible (false);         // until Smooth is on
 
@@ -158,7 +158,7 @@ void SmoothActivity::updateTexts (bool force)
             textAmount = juce::String (shownDb, 1);
             const auto amount = textAmount + juce::String::fromUTF8 ("\xc2\xa0" "dB");
             valueText = "Holding back " + amount;
-            tooltipText = "Smooth is holding back " + amount + " of air where the track is already bright or harsh.";
+            tooltipText = "Smooth is holding back " + amount + " of lift where the track is already bright or harsh.";
             break;
         }
 
