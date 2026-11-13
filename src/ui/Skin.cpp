@@ -224,6 +224,7 @@ void Skin::rebuildType()
     make (TextRole::helpTitle,   theme.type.helpTitle);
     make (TextRole::help,        theme.type.help);
     make (TextRole::helpStrong,  theme.type.helpStrong);
+    make (TextRole::tooltip,     theme.type.tooltip);
 }
 
 void Skin::clearCaches()

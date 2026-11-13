@@ -7,11 +7,11 @@ A high-frequency "air" enhancer plug-in (VST3). One big knob adds open, smooth t
 | Control | What it does |
 | --- | --- |
 | **Crème** | The main amount, 0–100 %. At 0 % the plug-in is transparent. |
-| **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the band that is enhanced. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. Double-click a handle or the read-out to type a value. |
-| **Pink balance (glow)** | The small dot just right of the range read-out. It lights up as the air Crème adds meets a pink-noise balance with the rest of the track, dims while there is room for more (it is dark from about 9 dB below the balance), and turns warm, amber and then soft red, once you have gone past it. Point at it to read the number in place of the read-out. With no signal, or bypassed, it rests dim. |
+| **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the band that is enhanced. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. Double-click a handle or the read-out to type a value. The shaded **AIR** zone marks 10–20 kHz, where engineers usually add air; its stronger first part, 10–12 kHz, is where the low handle usually starts. |
+| **Balance** | Under the range: how bright the air you add is against a balanced, pink-noise-like top for this track. A marker slides from **DULL** (room to add air) to **BRIGHT**; in the middle zone, **BALANCED**, it glows, and past it it turns amber and then soft red as the top gets harsh. The word for where it is lights up. Rest the pointer on it to read the number (in dB against the balance). With no signal, or bypassed, it greys out. |
 | **Mix** | Blends the processed signal with the dry signal. |
 | **Output** | Output trim, −24 to +12 dB. |
-| **Smooth** | Holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level. It never cuts the original signal. Off by default. |
+| **Smooth** | Keeps Crème from pushing the top past a balanced, pink-noise-like top for this track, and holds the lift back on piercing notes, hard "s" sounds and cymbal fizz. A dull track keeps its lift. It never cuts the original signal. Off by default. While it is on, the lights under it show how much it is holding back right now (up to 6 dB, like a de-esser's reduction meter); they stay dim when there is nothing to hold back. Rest the pointer on them for the number. |
 | **Delta (Δ)** | Plays only what Crème adds, without the dry signal and kept to the range you set, so you can hear what it is doing. Mix and Output still apply. |
 | **Active** | Click-free bypass. |
 | **How to use (?)** | Opens the how-to below inside the plug-in, over the controls. Click it again, press Escape or use the panel's close button to go back. |
@@ -28,12 +28,12 @@ The numbers below follow published advice from mixing and mastering engineers (s
    - **Mix bus or master:** 10–20 % (1–2 dB).
    - **Vocal or a single instrument:** 15–30 % (1.5–3 dB); more only on a dark recording.
    - Above that it is an effect, not a polish.
-3. **Start the air at 10–12 kHz** with the low Range handle, high handle at 20 kHz (the open top). That is where the classic "air" shelf sits.
+3. **Start the air at 10–12 kHz** with the low Range handle, high handle at 20 kHz (the open top). That is where the classic "air" shelf sits, and where the shaded AIR zone on the range begins.
    - **Already bright, or the "s" sounds jump out:** move the low handle up to 14–16 kHz.
    - **Below about 8 kHz** you are lifting presence (4–6 kHz) and then the zone where harshness lives (2–5 kHz). Use less, and turn Smooth on.
 4. **Or lift a band.** Pull the high handle down to lift only between the handles, for presence without extra hiss on top.
-5. **Watch the glow next to the range.** It lights up as the air you add meets a pink-noise balance with the rest of the track; warm means you have gone past it. Point at it to see the number.
-6. **Turn Smooth on** when the lift brings out a piercing note, a hard "s" or cymbal fizz. It holds the lift back just there.
+5. **Watch BALANCE under the range.** Stop adding air when the marker reaches the middle (BALANCED, where it glows); past it, as it turns amber and red, the top is getting harsh. On the left (DULL) there is room for more.
+6. **Turn Smooth on** to add air only where the top needs it. Crème then stops at a balanced, pink-noise-like top and holds back on piercing notes, hard "s" sounds and cymbal fizz; the lights under the switch show how much it is holding back. On a bright track you will hear the lift come off (and see it on an analyser); on a dull one it keeps its lift.
 7. **Check with Delta.** Press the triangle to hear only what Crème adds. If what you hear is spitty or fizzy, move the low handle up, turn Crème down, or turn Smooth on.
 8. **Match the level.** Brighter sounds better when it is also louder. Pull Output down until switching Active off and on keeps the same loudness, then judge.
 
@@ -51,7 +51,7 @@ Crème only ever adds to the dry signal: it works out the "air" that a smooth sh
 - **Creamy, not just brighter.** Crème listens to the top of the track against its own body. Quiet air, such as a breath, the room or the tail of a cymbal, is lifted a little more than the loud highs, while loud bright peaks such as a hard "s" or a stick hit are lifted less and come out rounder; a dull track gets a little more lift overall and an already bright one a little less. A touch of harmonic sheen, made from the octave just below the range, gives even a dull recording some new air; it is too quiet to hear as a boost of its own.
 - **The same at every sample rate.** The filters are fitted to their analog curves right up the top octave, so 44.1 kHz sounds like 192 kHz without oversampling the lift.
 - **Gentle on loud, bright moments.** A slow, stereo-linked leveller acts on the added air only. Quiet detail gets the full lift; a loud "s" or cymbal hit gets a little less. It adds no harmonics.
-- **Smooth.** With the Smooth switch on, Crème looks at the track's spectrum and holds the lift back only where the sound is already harsh at that moment (a piercing resonance, a hard "s"), at any level, the sheen included. It never cuts the original signal.
+- **Smooth.** With the Smooth switch on, Crème keeps the top from going past a balanced, pink-noise-like top drawn through the body of the track (the balance the BALANCE meter shows): any part already there or brighter gets no lift. It also holds back on piercing notes, hard "s" sounds and spitty hits, and on a 2–6 kHz region that sticks out, the sheen included. A dull top keeps its lift, the level makes no difference, and the original signal is never cut.
 - **No latency**, and no aliasing: below 88.2 kHz the sheen is made at twice the sample rate, and only what falls inside the range is kept.
 
 ## Install
@@ -115,7 +115,7 @@ ctest --test-dir build -C Release --output-on-failure
 | Path | Contents |
 | --- | --- |
 | `src/dsp/` | The audio engine. No UI code. |
-| `src/ui/` | The editor, the three looks, the range slider and its pink-balance glow, the how-to and the settings menu. |
+| `src/ui/` | The editor, the three looks, the range slider, the BALANCE meter, Smooth's activity lights, the how-to and the settings menu. |
 | `src/Parameters.*` | Parameter ids, ranges and defaults shared by both. |
 | `src/PluginProcessor.*` | The host-facing plug-in: parameters, state, bypass, latency. |
 | `tests/` | Engine tests. |

@@ -31,6 +31,71 @@ namespace
         return panelWidth + 2 * metrics::menuMargin - 2 * menuBorder();
     }
 
+    // Tooltips, in logical pixels. The window is larger than the panel it shows by
+    // tooltipMargin on every side, which is where the shadow goes.
+    constexpr float tooltipTextWidth = 232.0f;  // the most a line of text may take
+    constexpr float tooltipPaddingX = 11.0f;
+    constexpr float tooltipPaddingY = 7.0f;
+    constexpr float tooltipLineSpacing = 1.42f; // line height, in ems
+    constexpr int tooltipMargin = 8;
+    constexpr int tooltipBelow = 20;            // from the pointer down to the panel,
+    constexpr int tooltipAbove = 12;            // or up to it,
+    constexpr int tooltipClearance = 6;         // and from the panel to the edges of the window
+
+    constexpr juce::juce_wchar noBreakSpace = 0x00a0;
+
+    /** The lines a tooltip's text is broken into, and the width of the longest. A space that
+        does not break (between a number and its unit) is kept on one line.
+    */
+    struct TooltipText
+    {
+        juce::StringArray lines;
+        float width = 0.0f;
+        float lineHeight = 0.0f;
+    };
+
+    TooltipText layOutTooltip (const Type& type, const juce::String& text)
+    {
+        TooltipText result;
+        result.lineHeight = std::round (type.size * tooltipLineSpacing);
+
+        const auto measure = [&type] (const juce::String& s)
+        {
+            return juce::GlyphArrangement::getStringWidth (type.font, s.replaceCharacter (noBreakSpace, ' ')) - type.tracking;
+        };
+
+        juce::String line;
+
+        for (const auto& word : juce::StringArray::fromTokens (text, " ", ""))
+        {
+            if (word.isEmpty())
+                continue;
+
+            const auto longer = line.isEmpty() ? word : line + " " + word;
+
+            if (line.isNotEmpty() && measure (longer) > tooltipTextWidth)
+            {
+                result.lines.add (line);
+                line = word;
+            }
+            else
+            {
+                line = longer;
+            }
+        }
+
+        if (line.isNotEmpty())
+            result.lines.add (line);
+
+        for (auto& l : result.lines)
+        {
+            result.width = juce::jmax (result.width, measure (l));
+            l = l.replaceCharacter (noBreakSpace, ' ');
+        }
+
+        return result;
+    }
+
     /** The fields in which a value is typed: a knob's, and the range's for one of its edges. */
     bool isValueField (const juce::TextEditor& editor) noexcept
     {
@@ -275,6 +340,56 @@ void CremeLookAndFeel::drawResizableFrame (juce::Graphics&, int, int, const juce
 {
     // JUCE draws this frame over a menu that is shown inside a component. The menu's
     // background already has its own edge, and nothing else in the editor uses the frame.
+}
+
+//==============================================================================
+juce::Rectangle<int> CremeLookAndFeel::getTooltipBounds (const juce::String& tipText, juce::Point<int> position,
+                                                         juce::Rectangle<int> parentArea)
+{
+    const auto text = layOutTooltip (skin.getType (TextRole::tooltip), tipText);
+    const auto width = juce::roundToInt (std::ceil (text.width + 2.0f * tooltipPaddingX)) + 2 * tooltipMargin;
+    const auto height = juce::roundToInt (text.lineHeight * static_cast<float> (text.lines.size()) + 2.0f * tooltipPaddingY)
+                      + 2 * tooltipMargin;
+
+    // Centred on the pointer, below it; above it if it would not fit below. Always inside the window.
+    const auto inner = parentArea.reduced (tooltipClearance - tooltipMargin);
+    auto x = position.x - width / 2;
+    auto y = position.y + tooltipBelow - tooltipMargin;
+
+    if (y + height > inner.getBottom())
+        y = position.y - tooltipAbove + tooltipMargin - height;
+
+    x = juce::jlimit (inner.getX(), juce::jmax (inner.getX(), inner.getRight() - width), x);
+    y = juce::jlimit (inner.getY(), juce::jmax (inner.getY(), inner.getBottom() - height), y);
+
+    return { x, y, width, height };
+}
+
+void CremeLookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& tipText, int width, int height)
+{
+    const auto& theme = skin.getTheme();
+    const auto& type = skin.getType (TextRole::tooltip);
+    const auto text = layOutTooltip (type, tipText);
+    const auto panel = juce::Rectangle<float> (static_cast<float> (width), static_cast<float> (height))
+                           .reduced (static_cast<float> (tooltipMargin));
+
+    juce::Path shape;
+    shape.addRoundedRectangle (panel, theme.tooltipRadius);
+
+    if (theme.menuShadow.enabled)
+        juce::DropShadow (theme.menuShadow.colour.withMultipliedAlpha (0.7f), tooltipMargin - 2, { 0, 2 }).drawForPath (g, shape);
+
+    g.setColour (theme.menuBackground);
+    g.fillPath (shape);
+
+    const auto line = Skin::snapToPixels (g, 1.0f);
+    g.setColour (theme.menuEdge);
+    g.drawRoundedRectangle (panel.reduced (line * 0.5f), theme.tooltipRadius - line * 0.5f, line);
+
+    for (int i = 0; i < text.lines.size(); ++i)
+        skin.drawText (g, TextRole::tooltip, text.lines[i], panel.getX() + tooltipPaddingX,
+                       panel.getY() + tooltipPaddingY + text.lineHeight * (static_cast<float> (i) + 0.5f),
+                       juce::Justification::left, theme.ink);
 }
 
 //==============================================================================

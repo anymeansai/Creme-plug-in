@@ -56,6 +56,15 @@ public:
     void drawResizableFrame (juce::Graphics&, int width, int height, const juce::BorderSize<int>&) override;
 
     //==============================================================================
+    /** Tooltips are shown inside the editor (a juce::TooltipWindow that is a child of it),
+        on a small panel like the settings menu's, below the pointer, or above it where there
+        is no room below.
+    */
+    juce::Rectangle<int> getTooltipBounds (const juce::String& tipText, juce::Point<int> position,
+                                           juce::Rectangle<int> parentArea) override;
+    void drawTooltip (juce::Graphics&, const juce::String& text, int width, int height) override;
+
+    //==============================================================================
     void drawCornerResizer (juce::Graphics&, int width, int height, bool isMouseOver, bool isMouseDragging) override;
 
 private:

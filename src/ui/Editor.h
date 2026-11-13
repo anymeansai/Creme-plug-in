@@ -31,7 +31,7 @@ public:
 
     /** The size of the window at 100 %, in logical pixels. */
     static constexpr int baseWidth = 420;
-    static constexpr int baseHeight = 600;
+    static constexpr int baseHeight = 660;
 
     /** Switches the look immediately without touching the saved preference. */
     void applyTheme (ThemeId);

@@ -51,11 +51,18 @@ namespace
         t.cap.pointer = rgb (0x3b2616);
         t.cap.pointerWidth = 3.0f;
 
-        t.pinkIdle = rgba (138, 106, 72, 0.30f);
-        t.pinkAmber = rgb (0xec8a1c);
-        t.pinkRed = rgb (0xd2493a);
-        t.pinkHalo = 0.55f;
-        t.pinkHeart = 0.4f;
+        t.balanceAmber = rgb (0xe0841c);
+        t.balanceRed = rgb (0xd2493a);
+        t.balanceHalo = 0.55f;
+        t.balanceHeart = 0.4f;
+        t.balanceFill = 0.55f;
+        t.balanceZone = 0.16f;
+        t.balanceZoneLit = 0.34f;
+        t.balanceZoneEdge = 0.45f;
+        t.airZone = 0.13f;
+        t.airZoneStart = 0.26f;
+        t.smoothActivityDim = 0.28f;
+        t.tooltipRadius = 7.0f;
 
         t.menuBackground = rgb (0xfbf3e2);
         t.menuEdge = rgb (0xdcc79f);
@@ -75,6 +82,7 @@ namespace
         t.type.helpTitle   = text (Face::jostMedium, 11.0f, 0.18f);
         t.type.help        = text (Face::jostRegular, 14.5f, 0.01f);
         t.type.helpStrong  = text (Face::jostMedium, 14.5f, 0.01f);
+        t.type.tooltip     = text (Face::jostRegular, 12.5f, 0.01f);
         return t;
     }
 
@@ -105,11 +113,18 @@ namespace
         t.cap.pointer = rgb (0x3d3b3a);
         t.cap.pointerWidth = 2.0f;
 
-        t.pinkIdle = rgba (160, 156, 152, 0.38f);
-        t.pinkAmber = rgb (0xf4ab45);
-        t.pinkRed = rgb (0xec6658);
-        t.pinkHalo = 0.65f;
-        t.pinkHeart = 0.35f;
+        t.balanceAmber = rgb (0xf4ab45);
+        t.balanceRed = rgb (0xec6658);
+        t.balanceHalo = 0.65f;
+        t.balanceHeart = 0.35f;
+        t.balanceFill = 0.7f;
+        t.balanceZone = 0.22f;
+        t.balanceZoneLit = 0.45f;
+        t.balanceZoneEdge = 0.4f;
+        t.airZone = 0.2f;
+        t.airZoneStart = 0.4f;
+        t.smoothActivityDim = 0.3f;
+        t.tooltipRadius = 10.0f;
 
         t.menuBackground = rgb (0xffffff);
         t.menuEdge = rgb (0xebe8e3);
@@ -129,6 +144,7 @@ namespace
         t.type.helpTitle   = text (Face::jostMedium, 11.0f, 0.18f);
         t.type.help        = text (Face::jostRegular, 14.5f, 0.01f);
         t.type.helpStrong  = text (Face::jostMedium, 14.5f, 0.01f);
+        t.type.tooltip     = text (Face::jostRegular, 12.5f, 0.01f);
         return t;
     }
 
@@ -159,11 +175,18 @@ namespace
         t.cap.pointer = rgb (0x2a211c);
         t.cap.pointerWidth = 3.0f;
 
-        t.pinkIdle = rgba (164, 143, 115, 0.30f);
-        t.pinkAmber = rgb (0xeea03a);
-        t.pinkRed = rgb (0xe45c49);
-        t.pinkHalo = 0.5f;
-        t.pinkHeart = 0.85f;
+        t.balanceAmber = rgb (0xeea03a);
+        t.balanceRed = rgb (0xe45c49);
+        t.balanceHalo = 0.5f;
+        t.balanceHeart = 0.85f;
+        t.balanceFill = 0.5f;
+        t.balanceZone = 0.14f;
+        t.balanceZoneLit = 0.3f;
+        t.balanceZoneEdge = 0.4f;
+        t.airZone = 0.12f;
+        t.airZoneStart = 0.24f;
+        t.smoothActivityDim = 0.3f;
+        t.tooltipRadius = 4.0f;
 
         t.menuBackground = rgb (0x30261f);
         t.menuEdge = rgb (0x4a3c31);
@@ -183,6 +206,7 @@ namespace
         t.type.helpTitle   = text (Face::spaceGroteskMedium, 11.0f, 0.18f);
         t.type.help        = text (Face::spaceGroteskRegular, 13.0f, 0.01f);
         t.type.helpStrong  = text (Face::spaceGroteskSemiBold, 13.0f, 0.01f);
+        t.type.tooltip     = text (Face::spaceGroteskRegular, 11.5f, 0.01f);
         return t;
     }
 }

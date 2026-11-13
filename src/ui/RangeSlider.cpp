@@ -1,7 +1,6 @@
 #include "RangeSlider.h"
 
 #include "Parameters.h"
-#include "PinkBalance.h"
 
 #include <cmath>
 #include <utility>
@@ -24,7 +23,12 @@ namespace
     constexpr float fieldPadding = 8.0f;        // either side of the longest value it has to hold
     constexpr float fieldGap = 3.0f;            // between the field and where the value it stands in for began or ended
     const char* const longestValue = "12.5 kHz";
-    constexpr float indicatorGap = 11.0f;       // from the end of the read-out's text to the centre of the pink-balance glow
+
+    // The AIR zone
+    constexpr float airBandHeight = 12.0f;      // the tint on the track, centred on it
+    constexpr float airLabelCentreY = 21.0f;    // "AIR", over the middle of the zone
+    const char* const airLabel = "AIR";
+    const char* const airTooltip = "Where engineers usually add air: start the low handle at 10\xe2\x80\x93" "12\xc2\xa0kHz.";
 
     constexpr float handleHitRadius = metrics::thumbDiameter * 0.5f + 5.0f;
     constexpr float grabBand = 13.0f;           // how far above or below the track the pointer still acts on it
@@ -187,7 +191,7 @@ private:
 };
 
 //==============================================================================
-RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& state, MeterSource* meterSource)
+RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& state)
     : skin (skinToUse),
       lowParameter (state.getParameter (params::id::lowFreq)),
       highParameter (state.getParameter (params::id::highFreq)),
@@ -199,7 +203,8 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
     setTitle ("Range");
     setHelpText ("The frequency band that is enhanced. Drag a handle to move one edge, drag the bar between "
                  "the handles to move both, double-click a handle or the read-out to type a value, "
-                 "double-click the track to reset.");
+                 "double-click the track to reset. The AIR zone marks 10 to 20 kHz, where engineers usually "
+                 "add air; the low handle usually starts at 10 to 12 kHz.");
     setWantsKeyboardFocus (false);
 
     lowProxy = std::make_unique<EdgeProxy> (*this, false);
@@ -208,15 +213,6 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
     highProxy->setTitle (highParameter != nullptr ? highParameter->getName (64) : juce::String ("Range High"));
     addAndMakeVisible (*lowProxy);
     addAndMakeVisible (*highProxy);
-
-    pinkIndicator = std::make_unique<PinkBalanceIndicator> (skin, meterSource);
-    pinkIndicator->setComponentID ("pink-balance");
-    pinkIndicator->onReadoutTextChanged = [this]
-    {
-        if (indicatorHovered)
-            repaintReadout();
-    };
-    addAndMakeVisible (*pinkIndicator);
 
     if (lowParameter != nullptr && highParameter != nullptr)
     {
@@ -313,9 +309,6 @@ RangeSlider::ReadoutSpan RangeSlider::getReadoutSpan() const
 
 RangeSlider::Part RangeSlider::getReadoutHalfAt (juce::Point<float> position) const
 {
-    if (isOverIndicator (position))
-        return Part::none;
-
     const auto text = getReadoutSpan();
 
     if (std::abs (position.y - readoutCentreY) > readoutGrab
@@ -323,6 +316,40 @@ RangeSlider::Part RangeSlider::getReadoutHalfAt (juce::Point<float> position) co
         return Part::none;
 
     return position.x < (text.lowRight + text.highLeft) * 0.5f ? Part::low : Part::high;
+}
+
+juce::Rectangle<float> RangeSlider::getAirZoneArea() const noexcept
+{
+    // From the top of its name to just below the tint, over the whole zone.
+    const auto left = xForProportion (proportionOf (airZoneLowHz)) - airBandHeight * 0.5f;
+    const auto right = xForProportion (proportionOf (airZoneHighHz)) + airBandHeight * 0.5f;
+    const auto top = airLabelCentreY - skin.getType (TextRole::tick).capHeight * 0.5f - 4.0f;
+
+    return { left, top, right - left, getTrackY() + airBandHeight * 0.5f + 2.0f - top };
+}
+
+juce::String RangeSlider::getTooltip()
+{
+    if (draggedPart != Part::none || ! isMouseOver (false))
+        return {};
+
+    const auto position = getMouseXYRelative().toFloat();
+
+    if (! getAirZoneArea().contains (position))
+        return {};
+
+    // On a handle, the handle is what the pointer is about.
+    const auto part = getPartAt (position);
+
+    if (part == Part::low || part == Part::high)
+        return {};
+
+    return getAirZoneTooltip();
+}
+
+juce::String RangeSlider::getAirZoneTooltip()
+{
+    return juce::String::fromUTF8 (airTooltip);
 }
 
 //==============================================================================
@@ -472,11 +499,6 @@ void RangeSlider::showValueEditor (bool highEdge)
     if (valueEditor != nullptr)     // the focus changing hands may have closed it again
         valueEditor->setHighlightedRegion ({ 0, text.length() });
 
-    // The field for the high edge reaches over the pink-balance glow, which steps aside
-    // (still measuring) until it closes.
-    if (valueEditor != nullptr && pinkIndicator != nullptr)
-        pinkIndicator->setAlpha (highEdge ? 0.0f : 1.0f);
-
     repaint();
 }
 
@@ -496,9 +518,6 @@ void RangeSlider::hideValueEditor (bool applyTypedValue)
 
     editor.reset();
     repaint();
-
-    if (pinkIndicator != nullptr)
-        pinkIndicator->setAlpha (1.0f);
 
     // Text with no number in it changes nothing, and neither does text that was never touched:
     // it is the value as the read-out rounds it.
@@ -539,7 +558,6 @@ void RangeSlider::parameterChanged()
     setDescription (getReadout());
     updateProxies();
     placeValueEditor();
-    placeIndicator();
     repaint();
 }
 
@@ -564,39 +582,6 @@ void RangeSlider::updateProxies()
         place (*highProxy, range.high);
 }
 
-void RangeSlider::placeIndicator()
-{
-    if (pinkIndicator == nullptr)
-        return;
-
-    // Just after the read-out's text, its dot on the text's middle line.
-    pinkIndicator->setCentrePosition (juce::Point<float> (getReadoutSpan().right + indicatorGap, readoutCentreY).roundToInt());
-
-    // The text and the glow with it may have moved away from under the pointer, or under it.
-    if (indicatorHovered || isMouseOver (true))
-        setIndicatorHovered (draggedPart == Part::none && isMouseOver (true) && isOverIndicator (getMouseXYRelative().toFloat()));
-}
-
-bool RangeSlider::isOverIndicator (juce::Point<float> position) const noexcept
-{
-    return pinkIndicator != nullptr && pinkIndicator->isVisible() && pinkIndicator->getAlpha() > 0.0f
-        && position.getDistanceFrom (pinkIndicator->getBounds().toFloat().getCentre()) <= PinkBalanceIndicator::hoverRadius;
-}
-
-void RangeSlider::setIndicatorHovered (bool hovered)
-{
-    if (indicatorHovered != hovered)
-    {
-        indicatorHovered = hovered;
-        repaintReadout();
-    }
-}
-
-void RangeSlider::repaintReadout()
-{
-    repaint (getLocalBounds().withTop (juce::roundToInt (readoutCentreY) - 12));
-}
-
 void RangeSlider::setHoveredPart (Part part)
 {
     if (hoveredPart != part)
@@ -610,13 +595,11 @@ void RangeSlider::resized()
 {
     updateProxies();
     placeValueEditor();
-    placeIndicator();
 }
 
 void RangeSlider::lookAndFeelChanged()
 {
     hideValueEditor (false);    // it was set in the type of the look that has gone
-    placeIndicator();           // after text in the new one
 }
 
 std::unique_ptr<juce::AccessibilityHandler> RangeSlider::createAccessibilityHandler()
@@ -628,16 +611,11 @@ std::unique_ptr<juce::AccessibilityHandler> RangeSlider::createAccessibilityHand
 void RangeSlider::mouseMove (const juce::MouseEvent& e)
 {
     if (draggedPart == Part::none)
-    {
         setHoveredPart (getPartAt (e.position));
-        setIndicatorHovered (isOverIndicator (e.position));
-    }
 }
 
 void RangeSlider::mouseExit (const juce::MouseEvent&)
 {
-    setIndicatorHovered (false);
-
     if (draggedPart == Part::none)
         setHoveredPart (Part::none);
 }
@@ -727,7 +705,6 @@ void RangeSlider::mouseUp (const juce::MouseEvent& e)
 
     endGesture();
     setHoveredPart (isMouseOver (true) ? getPartAt (e.position) : Part::none);
-    setIndicatorHovered (isMouseOver (true) && isOverIndicator (e.position));
 }
 
 void RangeSlider::mouseDoubleClick (const juce::MouseEvent& e)
@@ -828,6 +805,29 @@ void RangeSlider::paint (juce::Graphics& g)
     skin.drawText (g, TextRole::label, "RANGE", centreX, captionCentreY,
                    juce::Justification::horizontallyCentred, theme.soft);
 
+    // The AIR zone: a tint around the track, a little stronger where the low handle usually
+    // starts, and its name over it.
+    {
+        const auto zoneLeft = xForProportion (proportionOf (airZoneLowHz));
+        const auto zoneRight = xForProportion (proportionOf (airZoneHighHz));
+        const auto startRight = xForProportion (proportionOf (airStartHighHz));
+        const auto radius = airBandHeight * 0.5f;
+        const juce::Rectangle<float> band (zoneLeft - radius, y - radius, zoneRight - zoneLeft + airBandHeight, airBandHeight);
+
+        g.setColour (skin.getAccent().withAlpha (theme.airZone));
+        g.fillRoundedRectangle (band, radius);
+
+        {
+            const juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (band.withRight (startRight).getSmallestIntegerContainer());
+            g.setColour (skin.getAccent().withAlpha (theme.airZoneStart - theme.airZone));
+            g.fillRoundedRectangle (band, radius);
+        }
+
+        skin.drawText (g, TextRole::tick, airLabel, (zoneLeft + zoneRight) * 0.5f, airLabelCentreY,
+                       juce::Justification::horizontallyCentred, theme.soft);
+    }
+
     // Track, with the enhanced band lit
     g.setColour (theme.track);
     g.fillRoundedRectangle (left - trackThickness * 0.5f, y - trackThickness * 0.5f,
@@ -870,18 +870,6 @@ void RangeSlider::paint (juce::Graphics& g)
         g.reduceClipRegion (editedPart == Part::high
                                 ? getLocalBounds().withRight (static_cast<int> (std::floor (text.highLeft)))
                                 : getLocalBounds().withLeft (static_cast<int> (std::ceil (text.lowRight))));
-    }
-    else if (indicatorHovered && pinkIndicator != nullptr)
-    {
-        // The pointer is over the pink-balance glow: its value stands in place of the range's,
-        // and stays clear of the glow if it is the longer of the two.
-        const auto text = pinkIndicator->getReadoutText();
-        const auto clearOfGlow = pinkIndicator->getBounds().toFloat().getCentreX() - indicatorGap
-                                     - skin.getTextWidth (TextRole::readout, text) * 0.5f;
-
-        skin.drawText (g, TextRole::readout, text, juce::jmin (centreX, clearOfGlow), readoutCentreY,
-                       juce::Justification::horizontallyCentred, theme.ink);
-        return;
     }
 
     skin.drawText (g, TextRole::readout, getReadout(), centreX, readoutCentreY,

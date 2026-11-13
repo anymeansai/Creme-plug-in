@@ -18,7 +18,7 @@ struct EngineParams
     float highHz   = 20000.0f;  // upper edge; at or above 20 kHz the top is open
     float mix      = 1.0f;      // dry/wet, 0..1
     float outputDb = 0.0f;      // output trim
-    bool  smooth   = false;     // hold the lift back where the sound is already harsh
+    bool  smooth   = false;     // keep the lift from taking the top past a pink balance, and off what is harsh
     bool  delta    = false;     // output only what is added, without the dry signal, kept to the range
     bool  bypassed = false;     // click-free, latency-compensated bypass; wins over delta
 };
@@ -64,8 +64,9 @@ public:
         measurement costs nothing, and on or off it never changes the audio. */
     void setMeteringEnabled (bool enabled) noexcept;
 
-    /** How the lifted range of the output sits against a pink-noise balance. Any thread,
-        lock-free: the value is written by the audio thread about 1500 times a second. */
+    /** How the lifted range of the output sits against a pink-noise balance, and how much less
+        Smooth lets Creme add there. Any thread, lock-free: the values are written by the audio
+        thread about 1500 times a second. */
     Metering getMetering() const noexcept;
 
 private:

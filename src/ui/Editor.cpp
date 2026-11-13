@@ -1,5 +1,6 @@
 #include "Editor.h"
 
+#include "BalanceMeter.h"
 #include "HeaderControls.h"
 #include "HelpPanel.h"
 #include "Knob.h"
@@ -8,6 +9,7 @@
 #include "Parameters.h"
 #include "Preferences.h"
 #include "RangeSlider.h"
+#include "SmoothActivity.h"
 #include "Switch.h"
 
 #include <cmath>
@@ -27,7 +29,8 @@ namespace
         constexpr int controlsTop = 62;             // everything below here dims when bypassed
         constexpr int mainKnobCentreY = 190;
         constexpr int rangeTop = 330;
-        constexpr int smallKnobCentreY = 489;
+        constexpr int balanceTop = 440;             // BALANCE, just under the range's read-out
+        constexpr int smallKnobCentreY = 549;
         constexpr int smallKnobSpacing = 160;       // between the centres of Mix and Output
         constexpr int settingsButtonSize = 28;      // the help and Delta buttons are the same size
         constexpr int deltaGap = 8;                 // between the Delta button and the "Active" label
@@ -35,6 +38,7 @@ namespace
     }
 
     constexpr float bypassedAlpha = 0.65f;
+    constexpr int tooltipDelay = 600;               // milliseconds the pointer rests before a tooltip shows
 
     constexpr float windowScales[] = { 0.75f, 1.0f, 1.25f, 1.5f };
     constexpr int themeMenuIdBase = 100;
@@ -112,8 +116,39 @@ namespace
     }
 
     //==============================================================================
-    /** The knobs, the range slider (with the pink-balance glow) and the Smooth switch: the
-        part of the window that dims when bypassed.
+    /** The editor's tooltips.
+
+        BALANCE's and Smooth's lights' tooltips carry a live number, which changes several
+        times a second while music plays. juce::TooltipWindow starts its wait again whenever
+        the text under the pointer changes, so on its own it would never show them. While no
+        tip is up, this keeps the text a component had when the pointer came to it, for as
+        long as it has one; once the tip is up, the tip follows the text.
+    */
+    class Tooltips final : public juce::TooltipWindow
+    {
+    public:
+        using juce::TooltipWindow::TooltipWindow;
+
+        juce::String getTipFor (juce::Component& c) override
+        {
+            const auto tip = juce::TooltipWindow::getTipFor (c);
+
+            if (! isVisible() && &c == heldFor.getComponent() && held.isNotEmpty() && tip.isNotEmpty())
+                return held;
+
+            heldFor = &c;
+            held = tip;
+            return tip;
+        }
+
+    private:
+        juce::Component::SafePointer<juce::Component> heldFor;
+        juce::String held;
+    };
+
+    //==============================================================================
+    /** The knobs, the range slider, BALANCE and the Smooth switch with its activity lights:
+        the part of the window that dims when bypassed.
     */
     class Controls final : public juce::Component
     {
@@ -122,8 +157,10 @@ namespace
             : cremeKnob (ui::KnobSize::large, juce::String::fromUTF8 ("CR\xc3\x88ME")),
               mixKnob (ui::KnobSize::small, "MIX"),
               outputKnob (ui::KnobSize::small, "OUTPUT"),
-              range (skin, state, meterSource),
-              smoothSwitch (skin, state)
+              range (skin, state),
+              balance (skin, meterSource),
+              smoothSwitch (skin, state),
+              smoothActivity (skin, meterSource)
         {
             setInterceptsMouseClicks (false, true);
 
@@ -132,7 +169,9 @@ namespace
             mixKnob.setComponentID ("mix");
             outputKnob.setComponentID ("output");
             range.setComponentID ("range");
+            balance.setComponentID ("balance");
             smoothSwitch.setComponentID ("smooth");
+            smoothActivity.setComponentID ("smooth-activity");
 
             cremeKnob.setTitle (juce::String::fromUTF8 ("Cr\xc3\xa8me"));
             cremeKnob.setHelpText ("How much air is added.");
@@ -143,8 +182,10 @@ namespace
 
             addAndMakeVisible (cremeKnob);
             addAndMakeVisible (range);
+            addAndMakeVisible (balance);
             addAndMakeVisible (mixKnob);
             addAndMakeVisible (smoothSwitch);
+            addChildComponent (smoothActivity);     // shown while Smooth is on
             addAndMakeVisible (outputKnob);
 
             // Tab goes down the window, then along the bottom row from left to right.
@@ -183,6 +224,8 @@ namespace
 
             range.setBounds (layout::padX, layout::rangeTop + offsetY,
                              getWidth() - 2 * layout::padX, ui::RangeSlider::preferredHeight);
+            balance.setBounds (layout::padX, layout::balanceTop + offsetY,
+                               getWidth() - 2 * layout::padX, ui::BalanceMeter::preferredHeight);
 
             mixKnob.setRingCentre ({ centreX - layout::smallKnobSpacing / 2, layout::smallKnobCentreY + offsetY });
             outputKnob.setRingCentre ({ centreX + layout::smallKnobSpacing / 2, layout::smallKnobCentreY + offsetY });
@@ -190,11 +233,16 @@ namespace
             // Halfway between the two, on the line through their centres, with its caption in line with theirs.
             smoothSwitch.setSwitchCentre ({ centreX, layout::smallKnobCentreY + offsetY },
                                           mixKnob.getY() + juce::roundToInt (mixKnob.getCaptionCentreY()));
+
+            // Its activity lights under its caption, where the knobs beside it show their values.
+            smoothActivity.setCentrePosition ({ centreX, mixKnob.getY() + mixKnob.getValueBoxBounds().getCentreY() });
         }
 
         ui::KnobSlider cremeKnob, mixKnob, outputKnob;
         ui::RangeSlider range;
+        ui::BalanceMeter balance;
         ui::SmoothSwitch smoothSwitch;
+        ui::SmoothActivity smoothActivity;
 
     private:
         using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -240,6 +288,11 @@ namespace
 
             menuLayer.setInterceptsMouseClicks (false, true);
             addAndMakeVisible (menuLayer);
+
+            // Tooltips are shown inside the window, scaled with it, over everything else.
+            tooltipWindow = std::make_unique<Tooltips> (this, tooltipDelay);
+            tooltipWindow->setOpaque (false);                       // its panel has rounded corners and a shadow
+            tooltipWindow->setInterceptsMouseClicks (false, false);
 
             // Bypassed, the controls dim but stay fully usable.
             const auto dimControls = [this] (float activeAmount)
@@ -381,6 +434,7 @@ namespace
 
     private:
         ui::Skin& skin;
+        std::unique_ptr<Tooltips> tooltipWindow;                // declared last, so gone first
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Content)
     };
@@ -450,6 +504,7 @@ struct Editor::Impl final : private ui::Preferences::Listener,
     void setSmoothAmount (float amount)
     {
         lookAndFeel->setSmoothAmount (amount);
+        content.controls.smoothActivity.setSmoothAmount (amount);
         content.repaint();
     }
 

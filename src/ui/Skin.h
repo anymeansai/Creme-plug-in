@@ -20,10 +20,11 @@ enum class TextRole
     menuHeader,
     helpTitle,      // the how-to: "HOW TO USE",
     help,           // its text
-    helpStrong      // and the lead-in of each step
+    helpStrong,     // and the lead-in of each step
+    tooltip
 };
 
-inline constexpr size_t numTextRoles = 12;
+inline constexpr size_t numTextRoles = 13;
 
 /** A ready-to-draw font with the measurements needed to place it precisely. */
 struct Type

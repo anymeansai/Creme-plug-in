@@ -36,16 +36,15 @@ namespace
         { "Use little.",
           "Each 10\xc2\xa0% is about 1\xc2\xa0" "dB. 10\xe2\x80\x93" "20\xc2\xa0% on a mix or master, "
           "15\xe2\x80\x93" "30\xc2\xa0% on a vocal." },
-        { "Start the air at 10\xe2\x80\x93" "12\xc2\xa0kHz",
-          "with the low Range handle. Bright source or spitty s sounds: "
+        { "Start the air at 10\xe2\x80\x93" "12\xc2\xa0kHz,",
+          "where the marked AIR zone begins, with the low Range handle. Bright source or spitty s sounds: "
           "14\xe2\x80\x93" "16\xc2\xa0kHz. Below 8\xc2\xa0kHz: use less." },
         { "Lift a band instead",
           "by pulling the high handle down." },
-        { "Watch the glow next to the range:",
-          "it lights up as the air you add meets a pink-noise balance with the rest of the track; "
-          "warm means you have gone past it." },
+        { "Watch BALANCE under the range:",
+          "stop adding air when the marker reaches the middle; past it the top is getting harsh." },
         { "Turn Smooth on",
-          "to keep the lift off anything already harsh." },
+          "to keep the lift off anything already harsh. Its lights show how much it is holding back." },
         { "Press the triangle (Delta)",
           "to hear only what is added." },
         { "Match the level",

@@ -144,6 +144,13 @@ def waveform_cases():
         # Smooth switched off again while the amount and the range move: everything glides.
         waveform_case('smoothOff', 48000, 2, 9600, 0.1, params(0.9, 4000.0, 20000.0, smooth=True), 4800, 8,
                       switch_at=4800, second=params(0.5, 2500.0, 14000.0), tone_hz=6000.0, tone_amplitude=0.1),
+        # Smooth for a second: white noise is far brighter than a pink balance, so the pink ceiling takes most
+        # of the lift; a tone sticking out at 8 kHz is withheld as well.
+        waveform_case('smoothCeiling', 48000, 1, 48000, 0.05, params(0.5, 6000.0, 20000.0, smooth=True), 36000, 16,
+                      tone_hz=8000.0, tone_amplitude=0.02),
+        # ... and in a closed band low down, stereo, with partial mix, at 44.1 kHz.
+        waveform_case('smoothBand', 44100, 2, 33075, 0.05, params(0.8, 2000.0, 6300.0, 0.7, -1.0, smooth=True), 22050, 16,
+                      tone_hz=3500.0, tone_amplitude=0.03),
         # The sheen: a tone in the octave below the range over quiet noise, stereo, at a rate where the
         # generator runs at twice the sample rate ...
         waveform_case('sheen', 44100, 2, 8820, 0.002, params(1.0, 8000.0, 20000.0), 6000, 2,

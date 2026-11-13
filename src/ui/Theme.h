@@ -39,6 +39,7 @@ struct Typography
 {
     TextStyle logo, label, switchLabel, valueLarge, value, tick, readout, menuItem, menuHeader;
     TextStyle helpTitle, help, helpStrong;      // the how-to: its heading, its text and the lead-ins
+    TextStyle tooltip;
 };
 
 /** Everything that differs between the three looks. */
@@ -60,11 +61,25 @@ struct Theme
     juce::Colour smoothAccent;      // stands in for the accent while Smooth is on
     CapFinish cap;
 
-    // The pink-balance glow beside the range's read-out: the dot when it is not lit, and the
-    // warm tints it takes past the curve. Lit, it is in the accent.
-    juce::Colour pinkIdle, pinkAmber, pinkRed;
-    float pinkHalo = 0.5f;          // opacity of the glow around the lit dot, at its centre
-    float pinkHeart = 0.8f;         // and of the brighter heart of the dot
+    // BALANCE under the range: the warm tints its marker takes past the balanced zone (lit,
+    // it is in the accent; plain, in the soft ink), and the opacities of its parts.
+    juce::Colour balanceAmber, balanceRed;
+    float balanceHalo = 0.5f;       // the glow around the lit marker, at its centre,
+    float balanceHeart = 0.8f;      // the brighter heart of the lit marker,
+    float balanceFill = 0.5f;       // the scale up to the marker,
+    float balanceZone = 0.14f;      // the accent in the balanced zone,
+    float balanceZoneLit = 0.3f;    // and while the marker is in it,
+    float balanceZoneEdge = 0.45f;  // and the soft ink of the zone's edge
+
+    // The range's AIR zone: the accent on the track from 10 to 20 kHz, and in its first part
+    // (10 to 12 kHz, where the low handle usually starts)
+    float airZone = 0.14f;
+    float airZoneStart = 0.26f;
+
+    float smoothActivityDim = 0.3f; // Smooth's activity lights while unlit: the soft ink at this opacity
+
+    // Tooltips: their panel is the settings menu's
+    float tooltipRadius = 6.0f;
 
     // Settings menu
     juce::Colour menuBackground, menuEdge, menuHighlight;
