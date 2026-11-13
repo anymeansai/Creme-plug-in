@@ -11,6 +11,8 @@ struct Metering
 {
     float airVersusPinkDb = 0.0f;   // the lifted range against a pink-noise balance, in dB: 0 = on the curve,
                                     // negative = darker than pink, positive = brighter
+    float smoothHeldBackDb = 0.0f;  // how much Smooth is holding the added air back right now, in dB:
+                                    // 0 = not at all (or Smooth off), larger = more held back
     bool  active = false;           // false while there is nothing to measure (silence, bypass, measuring off)
 };
 
