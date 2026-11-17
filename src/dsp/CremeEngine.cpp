@@ -21,10 +21,11 @@
 //   air = air + S3 (S2 (S1 (q))) - q
 //                                   the sheen (see below): second harmonics of the octave below the range,
 //                                   through a copy of the lift with its own state
-//   air = shared * (air + sum (w[k] * band[k] (air)))
-//                                   Smooth (see below): one plain gain for what all bands have in common, and
-//                                   a band-pass gain on each band for what differs; with Smooth off, shared
-//                                   is 1 and the w[k] are 0
+//   air = shared * (air + sum (w[k] * held[k] (air) + wl[k] * low[k] (air)))
+//                                   Smooth (see below): a product of one minimum-phase dip per band on what is
+//                                   added, realised in parallel (a weight on each band's band-pass output and one
+//                                   on its low-pass output), and one plain gain for what EVERY band of the range
+//                                   wants withheld; with Smooth off, shared is 1 and the weights are 0
 //   c   = makeup * crush            the crush (see below): one gain for every channel and every frequency
 //   air = air - (1 - c) HP (air)    ... put on what is added so that what it takes away is high-passed at
 //                                   crushHighPassRatio x the low edge: under the range the lift adds a little
@@ -102,37 +103,43 @@
 // stayed ownLowDb over it for ownSnapTime; it follows the band up at once for ownAcquireTime after
 // silence or after the band was outside the lift).
 //
-// Smooth. Creme does not add to what is already bright or harsh, judged against the rest of the
-// track; a dull top keeps its lift. Once per control period, from the bank's levels (referred to
-// the input), every band k from 2 kHz up to the top listener (which withholds too: an open top
-// lifts everything above the bank) gets a part W[k] of its lift to withhold, the largest of these:
+// Smooth. A dynamic equaliser on what is added: band by band and moment by moment, the lift is held back only
+// where, and only while, that band would go past the pink balance; a band under it keeps all of its lift whatever
+// its neighbours do. Once per control period, from the bank's levels (referred to the input), every band k from
+// 2 kHz up to the top listener (which withholds too: an open top lifts everything above the bank) gets a part
+// W[k] of its lift to withhold, the largest of these:
 //
-//   ceiling    the band over 300 ms against the balance: the body over 300 ms (as the meter has
-//              it), or over 1.5 s when that is more. What is added raises the band's power by
-//              1 + 2 v g re(a) + v^2 g^2 |a|^2 when a fraction v of it is kept (a: what the lift
-//              adds, averaged over the band for a pink spectrum; g: the mix and what the crush
-//              leaves of the power added lately, so the ceiling is on what is heard); v is the
-//              largest that leaves the band at most ceilingDb over the balance. The slow levels
-//              count a burst only steadyMarginDb over the band's own usual level, and the same rule
-//              on the band's quick level, quickMarginDb higher, catches a sudden bright section
-//   hiss       a hard "s" or a spitty transient: the quick level over the band's own usual level
-//              by more than a band an octave away is over its own (a drum hit lifts them all),
-//              not when far under the balance (a breath)
-//   ring       a resonance: the band (100 ms, as it sounds now) over the bands two places either side
-//   presence   2 to 6.4 kHz standing out over the line from the octave below (or the body) to the
-//              octave above, near the balance
+//   ceiling    the band against the balance: the body over 300 ms (as the meter has it), or over 1.5 s when
+//              that is more. The band's level is the mean of its quick level since it last changed its level
+//              (the quick level ceilingSnapDb away from that mean), over 300 ms at most: a steady band is read
+//              steadily, and a burst, or the end of one, is a new level at once. It is sharpened (unmixAmount)
+//              towards what the band's own third octave holds: the bands overlap, and a band next to a bump
+//              reads some of the bump. What is added raises the band's power by 1 + 2 v g re(a) + v^2 g^2 |a|^2
+//              when a fraction v of it is kept (a: what the lift adds, the mean over bandPoints frequencies
+//              around the centre; g: the mix and what the crush leaves of the power added lately, so the ceiling
+//              is on what is heard); v is the largest that leaves the band at most ceilingDb over the balance
+//   hiss       a hard "s" or a spitty transient: the quick level over the band's own usual level by more than a
+//              band an octave away is over its own (a drum hit lifts them all), not when far under the balance
+//              (a breath)
+//   ring       a resonance: the band (100 ms, as it sounds now) over the bands two places either side, and narrow:
+//              those two stand no more than a little over the bands three places either side (a peak wider than
+//              a band or two is a region, and the ceiling's business)
+//   presence   2 to 6.4 kHz standing out over the line from the octave below (or the body) to the octave above,
+//              near the balance: that band's ceiling is presenceDropDb lower
 //
-// all fading in from levelFloor (nothing to judge near silence). W follows quickly up (1 ms)
-// and down in 60 ms; kept[k] = 1 - depth W[k]. The part of it that a broad stretch of bands
-// shares is one plain gain on everything added, `shared`: the largest that leaves the bank at
-// most broadCut to take from any band with a neighbour wanting as much (so one or two bands, a
-// resonance or an "s", are the bank's alone). The bank takes the rest, e[k] = kept[k] / shared - 1
-// (at most smoothMost of a band, less where what is added is out of phase with the dry signal:
-// around the edges of the range a deep cut would push the output below the dry signal next to
-// the band), and gives back at most smoothMore (times the same phase factor). The weights move,
-// by the depth, from e[k] |e[k]| over what all the bands would do on its centre towards the
-// overlap's inverse times e, which gives every centre exactly its share: a deep cut next to
-// shallow ones needs that. They are interpolated per sample.
+// all fading in from levelFloor (nothing to judge near silence). W follows quickly up (1 ms) and down in 60 ms;
+// kept[k] = 1 - depth W[k]. `shared`, one plain gain on everything added, is the largest kept[k] among the bands
+// of the range (those the lift adds at least sharedFraction of its most to): what EVERY band wants withheld, and
+// no more, so one band under the ceiling keeps it at 1. Everything else is the bank's: a product of dips,
+// prod (1 - cut[k] held[k]), each minimum phase and never over 1. The cuts are solved once per control period
+// (solveCuts: one Gauss-Seidel sweep from the last period's): band by band, the cut that brings the band's output,
+// with the other bands' cuts as they are, to what the plain gain kept[k] would give there; at most smoothMost,
+// and never so deep that the output could fall below the dry signal next to the band (deepestCutFor: around the
+// low edge of the range what is added is out of phase with the dry signal, and a deep dip would do that). A band
+// that is to keep everything gets a cut only if its neighbours' cuts would leave it more than the plain lift.
+// Each cut moves towards its solution in cutTime. The product is realised in parallel as its partial fractions
+// (every band's poles are its own filter's): a weight on each band's held output and one on its low-pass
+// output, interpolated per sample.
 //
 // For the interface it measures what it holds back: the power added lately in each band, in the
 // range (the meter's filters on the bands' centres), with what each band keeps with Smooth and
@@ -258,26 +265,36 @@ namespace
     constexpr double levelFloor      = 4.0e-9;    // noise-floor guard, added to every level: about
                                                   //   where a pink input of -75 dBFS sits
     constexpr double dbPerNeper      = 4.3429448190325175;  // 10 / ln 10: levels are powers
-    constexpr double mostWithheld    = 0.95;      // what is added on a band's centre over what the bank may take from
-                                                  //   it there: the phase factor (see mostWithheldFor)
-    constexpr double phaseMargin     = 1.5;       // safety factor on the out-of-phase part of the
-                                                  //   added signal when the limit is worked out
+    constexpr double dryFloor        = 1.0;       // no cut of the bank's may take the output under the dry signal
+                                                  //   next to its band (see deepestCutFor); as a gain
 
     // Smooth's law. Levels are referred to the input and to a pink spectrum, as above, and are in dB.
     constexpr double ceilingDb       = 0.75;      // the pink ceiling: what is added may take a band this far over
                                                   //   the pink balance and no further (it lands within +1.5 dB)
     constexpr double ceilingTime     = 0.300;     // judged on the band and the body over this long (the meter's) ...
-    constexpr double quickMarginDb   = 7.5;       //   ... and on the band's quick level, this much higher
-    constexpr double steadyMarginDb  = 10.0;      // those slow levels count a burst only this far over the band's
+    constexpr double ceilingSnapDb   = 6.0;       //   ... but a band whose quick level is this far from that level has
+                                                  //   a new level: the average starts again from the quick level
+    constexpr double unmixAmount     = 0.75;      // the ceiling's band levels are sharpened this far towards what the
+                                                  //   bands' overlap says each third octave holds by itself ...
+    constexpr double unmixLeast      = 0.25;      //   ... never below this x the band's own reading ...
+    constexpr double unmixMost       = 2.0;       //   ... nor above this x
+    constexpr double unmixBlind      = 0.05;      // a band the lift adds this little to (against its own reading) is not sharpened
+    constexpr int    unmixGridPerOctave = 48;     // the overlap is integrated on this grid, from 20 Hz
+    constexpr double steadyMarginDb  = 10.0;      // resonance and presence count a burst only this far over the band's
                                                   //   own usual level (the burst is the quick rules' business)
     constexpr double guardDb         = 10.0;      // the body this far over levelFloor: Smooth fully at work
     constexpr double middleTime      = 0.100;     // resonance and presence: the bands over this long, at most
     constexpr double soundingDb      = 1.5;       //   this far over the band's quick level (what is left of a burst
     constexpr double usualDb         = 3.0;       //   is not a resonance) and this far over its own usual level
+    constexpr double settledDb       = 0.5;       //   and this far over the level it has had since it last changed
     constexpr double ringLowDb       = 1.0;       // resonance: a band over the mean of the bands two places either
     constexpr double ringHighDb      = 2.25;      //   side, from here, all of it here ...
     constexpr double ringGateLowDb   = -36.0;     //   ... once it is within this much of the balance ...
     constexpr double ringGateHighDb  = -24.0;     //   ... and fully from here
+    constexpr int    narrowReach     = 3;         //   ... and narrow: of what it stands over the bands this many places
+    constexpr double narrowLow       = 0.20;      //   either side by, the bands two places either side have less than
+    constexpr double narrowHigh      = 0.30;      //   this part (all of the rule), not more than this (none of it) ...
+    constexpr double narrowLeastDb   = 0.5;       //   ... of at least this (dB)
     constexpr double hissLowDb       = 4.0;       // a hard "s" or a spitty transient: a band's quick level over its
     constexpr double hissHighDb      = 10.0;      //   own usual level, from here, all of it here ...
     constexpr int    hissReach       = 3;         //   ... further over it than a band this many places away is
@@ -290,14 +307,16 @@ namespace
     constexpr double presenceHighDb  = 4.5;       //   from here, all of it here ...
     constexpr double presenceGateLowDb  = -9.0;   //   ... once it is within this much of the balance ...
     constexpr double presenceGateHighDb = -3.0;   //   ... and fully from here
+    constexpr double presenceDropDb  = 1.25;      //   ... its ceiling is this much lower then (dB)
     constexpr double smoothAttack    = 0.001;     // what is withheld rises quickly ...
     constexpr double smoothRelease   = 0.060;     //   ... and falls more slowly
-    constexpr double sharedFraction  = 0.1;       // bands whose pink power after the lift is this close to the
-                                                  //   largest's decide the plain gain on all that is added ...
-    constexpr double broadCut        = 0.35;      //   ... which leaves the bank at most this much to take from
-    constexpr int    broadReach      = 1;         //   any stretch of bands this many places either side of a band
-    constexpr double smoothMost      = 0.98;      // the bank takes at most this much of a band's lift
-    constexpr double smoothMore      = 1.0;       //   and gives a band at most this much more than the plain gain
+    constexpr double sharedFraction  = 0.1;       // bands on which the lift adds this much of what it adds on the band
+                                                  //   it adds most to (as power) are the range: what EVERY one of them
+                                                  //   wants withheld is one plain gain on all that is added
+    constexpr double smoothMost      = 0.98;      // a band's cut takes at most this much of what is added on its centre
+    constexpr double cutTime         = 0.003;     // a band's cut moves towards what is solved for it with this (s)
+    constexpr int    bandPoints      = 3;         // a band is solved on this many frequencies: its centre and
+    constexpr double pointSpread     = 1.0 / 9.0; //   this far (octaves) either side of it
     constexpr double heldBackTime    = 0.150;     // the held-back reading: one pole on its dB ...
     constexpr double heldBackMostDb  = 40.0;      //   ... which reads no more than this (all of it, near enough)
 
@@ -652,13 +671,71 @@ namespace
             return (alpha * alpha * x2 * x2 + beta * beta * x2) / ((1.0 - x2) * (1.0 - x2) + k * k * x2);
         }
 
-        /** The real part of "held" at that frequency. */
-        double heldInPhase (double tangent) const noexcept
+        /** "held" at that frequency: k s / (s^2 + k s + 1) on s = j tangent / g. */
+        void held (double tangent, double& real, double& imaginary) const noexcept
         {
-            const auto x2 = (tangent / g) * (tangent / g);
-            return k * k * x2 / ((1.0 - x2) * (1.0 - x2) + k * k * x2);
+            const auto x = tangent / g, x2 = x * x;
+            const auto scale = 1.0 / ((1.0 - x2) * (1.0 - x2) + k * k * x2);
+            real = k * k * x2 * scale;
+            imaginary = k * x * (1.0 - x2) * scale;
         }
     };
+
+    /** The inverse of a matrix between the bands, by Gauss-Jordan elimination with partial pivoting. False if it
+        has none to speak of (then `inverse` is not to be used). */
+    bool invertBands (double a[numBands][numBands], double inverse[numBands][numBands]) noexcept
+    {
+        for (int i = 0; i < numBands; ++i)
+            for (int j = 0; j < numBands; ++j)
+                inverse[i][j] = i == j ? 1.0 : 0.0;
+
+        for (int c = 0; c < numBands; ++c)
+        {
+            auto pivot = c;
+
+            for (int r = c + 1; r < numBands; ++r)
+                if (std::abs (a[r][c]) > std::abs (a[pivot][c]))
+                    pivot = r;
+
+            for (int j = 0; j < numBands; ++j)
+            {
+                std::swap (a[c][j], a[pivot][j]);
+                std::swap (inverse[c][j], inverse[pivot][j]);
+            }
+
+            if (! (std::abs (a[c][c]) > 1.0e-12))
+                return false;
+
+            const auto scale = 1.0 / a[c][c];
+
+            for (int j = 0; j < numBands; ++j)
+            {
+                a[c][j] *= scale;
+                inverse[c][j] *= scale;
+            }
+
+            for (int r = 0; r < numBands; ++r)
+            {
+                if (r == c)
+                    continue;
+
+                const auto factor = a[r][c];
+
+                for (int j = 0; j < numBands; ++j)
+                {
+                    a[r][j] -= factor * a[c][j];
+                    inverse[r][j] -= factor * inverse[c][j];
+                }
+            }
+        }
+
+        for (int i = 0; i < numBands; ++i)
+            for (int j = 0; j < numBands; ++j)
+                if (! std::isfinite (inverse[i][j]))
+                    return false;
+
+        return true;
+    }
 
     BandDesign designBand (double f0, double q, double sampleRate) noexcept
     {
@@ -714,46 +791,51 @@ namespace
         return band;
     }
 
-    /** The largest w for which 1 + a (1 - w / (1 + ju)) never falls below 1 in magnitude for
-        any u: the deepest cut in the added signal a (relative to the dry signal) that does
-        not push the output below the dry signal next to the band. With A = |a|,
-        c = cos (arg a), s = sin (arg a) and v = 1 - w it is the root of
+    /** The deepest cut c of a band for which 1 + q (1 - c / (1 + ju)) never falls below dryFloor in magnitude for
+        any u: q is what is added on the band (relative to the dry signal, as the other bands' cuts leave it), and
+        1 - c / (1 + ju) is the band's cut around its centre. Where q is in phase with the dry signal a cut only
+        ever lowers the output towards the dry signal; where q leads or lags (around the edges of the range, and
+        next to a deep cut of another band) the cut turns what is left further, and a deep one would push the
+        output BELOW the dry signal next to the band's centre. With v = 1 - c, R = re q, I = im q, D = |1 + q|^2 -
+        dryFloor^2 and G = 1 - dryFloor^2, v is the root of
 
-            ((2c + A) A - s^2) v^2 + (2c (2c + A) + 2 s^2) v - s^2 = 0
-
-        The out-of-phase part s is taken phaseMargin times larger than it is, because
-        neighbouring bands that withhold together turn the phase further than one alone.
+            (|q|^2 D - I^2) v^2 + 2 (I^2 + R D) v - (I^2 - G D) = 0
     */
-    double mostWithheldFor (double real, double imaginary) noexcept
+    double deepestCutFor (double real, double imaginary) noexcept
     {
-        const auto size = std::hypot (real, imaginary);
+        const auto size2 = real * real + imaginary * imaginary;
 
-        if (! (size > 0.0) || ! std::isfinite (size))
+        if (! (size2 > 0.0) || ! std::isfinite (size2))
             return 0.0;
 
-        const auto c = real / size;
-        const auto s2 = (phaseMargin * imaginary / size) * (phaseMargin * imaginary / size);
-        const auto lead = 2.0 * c + size;
+        const auto i2 = imaginary * imaginary;
+        const auto d = (1.0 + real) * (1.0 + real) + i2 - dryFloor * dryFloor;
+        const auto rest = i2 - (1.0 - dryFloor * dryFloor) * d;
 
-        if (lead <= 0.0)
-            return 0.0;
+        if (d <= 0.0)
+            return 0.0;         // under the floor before any cut
 
-        const auto qa = lead * size - s2;
-        const auto qb = 2.0 * c * lead + 2.0 * s2;
+        if (rest <= 0.0)
+            return 1.0;         // no cut takes it under the floor
+
+        const auto qa = size2 * d - i2, qb = i2 + real * d;
         double v;
 
-        if (std::abs (qa) > 1.0e-9 * qb)
+        if (std::abs (qa) > 1.0e-9 * std::abs (qb))
         {
-            const auto discriminant = qb * qb + 4.0 * qa * s2;
+            const auto discriminant = qb * qb + qa * rest;
 
             if (discriminant < 0.0)
                 return 0.0;
 
-            v = (-qb + std::sqrt (discriminant)) / (2.0 * qa);
+            v = (-qb + std::sqrt (discriminant)) / qa;
+
+            if (v < 0.0)
+                return 0.0;     // (qa < 0, qb < 0: what is added is against the dry signal already)
         }
         else
         {
-            v = qb > 0.0 ? s2 / qb : 1.0;
+            v = qb > 0.0 ? 0.5 * rest / qb : 1.0;
         }
 
         return juce::jlimit (0.0, 1.0, 1.0 - v);
@@ -1096,6 +1178,9 @@ private:
         {
             bandLevel[b] = withheld[b] = 0.0;
             bandWeight[b] = bandWeightTarget[b] = bandWeightStep[b] = 0.0f;
+            bandLowWeight[b] = bandLowWeightTarget[b] = bandLowWeightStep[b] = 0.0f;
+            cut[b] = 0.0;
+            ceilingCount[b] = 0;
             quick1[b] = quick[b] = recentPower[b] = 0.0;
             own[b] = dbPerNeper * std::log (levelFloor);
             risenTicks[b] = acquireTicks[b] = 0;
@@ -1108,6 +1193,7 @@ private:
         bodyLevel = body = 0.0;
         plainGain = plainGainTarget = 1.0f;
         plainGainStep = 0.0f;
+        bandLowPass = false;
         liftKnown = false;
     }
 
@@ -1429,64 +1515,78 @@ private:
             }
         }
 
+        // The bank's cuts multiply (see the header): each band is solved on bandPoints frequencies around its centre,
+        // so here is every band's held output on those; and for the partial fractions each band's pole (in its own
+        // variable), the residue of its own unit cut there, and every other band's held output on that pole.
         for (int i = 0; i < numBands; ++i)
-            for (int j = 0; j < numBands; ++j)
-                overlap[i][j] = ! (bandOn[i] && bandOn[j]) ? 0.0
-                                    : i == j ? 1.0 : designs[j].heldInPhase (centreTan[i]);
-
-        // The inverse of the overlap between the bands that can withhold (1 and up; a band that is off
-        // is a row and a column of the identity): the weights that give each centre exactly its share.
         {
-            double a[numBands][numBands], inverse[numBands][numBands];
-
-            for (int i = 0; i < numBands; ++i)
-                for (int j = 0; j < numBands; ++j)
-                {
-                    const auto inside = i > 0 && j > 0 && bandOn[i] && bandOn[j];
-                    a[i][j] = inside ? overlap[i][j] : (i == j ? 1.0 : 0.0);
-                    inverse[i][j] = i == j ? 1.0 : 0.0;
-                }
-
-            for (int c = 0; c < numBands; ++c)      // Gauss-Jordan with partial pivoting
+            for (int m = 0; m < bandPoints; ++m)
             {
-                auto pivot = c;
+                const auto offset = pointSpread * (2.0 * m / (bandPoints - 1.0) - 1.0);
+                pointTan[i][m] = std::tan (pi * std::min (bandCentre[i] * std::exp2 (offset), 0.47 * sampleRate) / sampleRate);
 
-                for (int r = c + 1; r < numBands; ++r)
-                    if (std::abs (a[r][c]) > std::abs (a[pivot][c]))
-                        pivot = r;
-
-                for (int j = 0; j < numBands; ++j)
+                for (int k = 0; k < numBands; ++k)
                 {
-                    std::swap (a[c][j], a[pivot][j]);
-                    std::swap (inverse[c][j], inverse[pivot][j]);
-                }
+                    heldRe[i][k][m] = heldIm[i][k][m] = 0.0;
 
-                const auto scale = 1.0 / a[c][c];
-
-                for (int j = 0; j < numBands; ++j)
-                {
-                    a[c][j] *= scale;
-                    inverse[c][j] *= scale;
-                }
-
-                for (int r = 0; r < numBands; ++r)
-                {
-                    if (r == c)
-                        continue;
-
-                    const auto factor = a[r][c];
-
-                    for (int j = 0; j < numBands; ++j)
-                    {
-                        a[r][j] -= factor * a[c][j];
-                        inverse[r][j] -= factor * inverse[c][j];
-                    }
+                    if (bandOn[i] && bandOn[k])
+                        designs[k].held (pointTan[i][m], heldRe[i][k][m], heldIm[i][k][m]);
                 }
             }
 
-            for (int i = 0; i < numBands; ++i)
-                for (int j = 0; j < numBands; ++j)
-                    overlapInverse[i][j] = i > 0 && j > 0 && bandOn[i] && bandOn[j] && std::isfinite (inverse[i][j]) ? inverse[i][j] : 0.0;
+            bandDamping[i] = bandOn[i] ? designs[i].k : 1.0;
+            poleRe[i] = -0.5 * bandDamping[i];
+            poleIm[i] = std::sqrt (std::max (1.0 - 0.25 * bandDamping[i] * bandDamping[i], 1.0e-4));
+            residueRe[i] = -0.5 * bandDamping[i];
+            residueIm[i] = -0.25 * bandDamping[i] * bandDamping[i] / poleIm[i];
+
+            for (int j = 0; j < numBands; ++j)
+            {
+                poleHeldRe[i][j] = poleHeldIm[i][j] = 0.0;
+
+                if (i == j || ! (bandOn[i] && bandOn[j]))
+                    continue;
+
+                // band j's k s / (s^2 + k s + 1) on s = band i's pole, in band j's variable
+                const auto ratio = designs[i].g / designs[j].g;
+                const auto sr = ratio * poleRe[i], si = ratio * poleIm[i], kj = designs[j].k;
+                const auto dr = sr * sr - si * si + kj * sr + 1.0, di = 2.0 * sr * si + kj * si;
+                const auto scale = kj / (dr * dr + di * di);
+                poleHeldRe[i][j] = (sr * dr + si * di) * scale;
+                poleHeldIm[i][j] = (si * dr - sr * di) * scale;
+            }
+        }
+
+        // What a unit pink level in each third octave (the lowest takes all below it, the highest all above) leaves
+        // in each band's detector, and its inverse: what each third octave holds by itself, from the bands' readings.
+        {
+            double leaves[numBands][numBands] = {};
+            const auto bottom = meterBottomHz;
+            const auto points = std::max (1, static_cast<int> (std::ceil (std::log2 (gridTop / bottom) * unmixGridPerOctave)));
+            const auto width = std::log (gridTop / bottom) / points;
+
+            for (int p = 0; p < points; ++p)
+            {
+                const auto frequency = bottom * std::exp ((p + 0.5) * width);
+                const auto tangent = std::tan (pi * frequency / sampleRate);
+                int third = 0;
+
+                while (third + 1 < numBands && bandOn[third + 1] && frequency * frequency >= bandCentre[third] * bandCentre[third + 1])
+                    ++third;
+
+                for (int b = 0; b < numBands; ++b)
+                    if (bandOn[b])
+                        leaves[b][third] += width * designs[b].heardPower (tangent);
+            }
+
+            for (int b = 0; b < numBands; ++b)
+                if (! bandOn[b])
+                    leaves[b][b] = 1.0;
+
+            if (! invertBands (leaves, unmixBase))
+                for (int i = 0; i < numBands; ++i)
+                    for (int j = 0; j < numBands; ++j)
+                        unmixBase[i][j] = 0.0;      // no sharpening (see computeLift)
         }
 
         const auto bodyDesign = designBand (std::min (bodyHz, 0.1 * sampleRate), bodyQ, sampleRate);
@@ -1501,10 +1601,12 @@ private:
         bodyReleaseCoef = 1.0 - std::exp (-ticksEvery / (bodyReleaseTime * sampleRate));
 
         ceilingCoef = 1.0 - std::exp (-ticksEvery / (ceilingTime * sampleRate));
+        ceilingTicks = std::max (1, static_cast<int> (std::lround (ceilingTime * sampleRate / ticksEvery)));
         middleCoef = 1.0 - std::exp (-ticksEvery / (middleTime * sampleRate));
         smoothAttackCoef = 1.0 - std::exp (-ticksEvery / (smoothAttack * sampleRate));
         smoothReleaseCoef = 1.0 - std::exp (-ticksEvery / (smoothRelease * sampleRate));
         heldBackCoef = 1.0 - std::exp (-ticksEvery / (heldBackTime * sampleRate));
+        cutCoef = 1.0 - std::exp (-ticksEvery / (cutTime * sampleRate));
 
         // every band's quick level and its own usual level
         const auto perTick = static_cast<double> (ticksEvery);
@@ -1613,7 +1715,7 @@ private:
     void computeLift() noexcept
     {
         for (int b = 0; b < numBands; ++b)
-            bandLift[b] = bandMost[b] = bandReal[b] = smoothMostOf[b] = 0.0;
+            bandLift[b] = pointReal[b] = pointPower[b] = 0.0;
 
         for (int m = 0; m < liftGridSize; ++m)
         {
@@ -1622,10 +1724,7 @@ private:
             const auto size2 = real * real + imaginary * imaginary;
 
             for (int b = 0; b < numBands; ++b)
-            {
                 bandLift[b] += liftWeights[b][m] * size2;
-                bandReal[b] += liftWeights[b][m] * real;
-            }
         }
 
         for (int b = 0; b < numBands; ++b)
@@ -1633,11 +1732,28 @@ private:
             if (! bandOn[b])
                 continue;
 
-            double real, imaginary;
-            addedAt (current, centreTan[b], real, imaginary);
-            const auto most = mostWithheldFor (real, imaginary);
-            bandMost[b] = std::min (mostWithheld, most);
-            smoothMostOf[b] = std::min (smoothMost, most);
+            for (int m = 0; m < bandPoints; ++m)
+            {
+                addedAt (current, pointTan[b][m], addedRe[b][m], addedIm[b][m]);
+                pointReal[b] += addedRe[b][m] / bandPoints;
+                pointPower[b] += (addedRe[b][m] * addedRe[b][m] + addedIm[b][m] * addedIm[b][m]) / bandPoints;
+            }
+        }
+
+        // The sharpening of the ceiling's levels: a third octave's own level is the inverse of the overlap on the
+        // bands' powers, over the same on what a pink balance leaves in them (so a pink balance reads the same with
+        // it as without). Not where the lift adds next to nothing (there is nothing to read there).
+        for (int j = 0; j < numBands; ++j)
+        {
+            auto pink = 0.0;
+
+            for (int b = 0; b < numBands; ++b)
+                pink += unmixBase[j][b] * bandLift[b];
+
+            const auto usable = bandOn[j] && bandPink[j] > 0.0 && pink * bandPink[j] > unmixBlind * bandLift[j] && bandLift[j] > 1.0e-30;
+
+            for (int b = 0; b < numBands; ++b)
+                unmix[j][b] = usable ? unmixBase[j][b] * bandLift[b] / pink : (j == b ? 1.0 : 0.0);
         }
     }
 
@@ -1691,6 +1807,7 @@ private:
 
         for (int b = 0; b < numBands; ++b)
             healthy = healthy && std::isfinite (bandLevel[b]) && std::isfinite (withheld[b]) && std::isfinite (bandWeight[b])
+                      && std::isfinite (bandLowWeight[b]) && std::isfinite (cut[b])
                       && std::isfinite (quick1[b]) && std::isfinite (quick[b]) && std::isfinite (recentPower[b])
                       && std::isfinite (own[b]) && std::isfinite (ceilingLevel[b]) && std::isfinite (middleLevel[b]);
 
@@ -1719,6 +1836,7 @@ private:
 
         // Land exactly on the values the last ramps were heading for.
         std::memcpy (bandWeight, bandWeightTarget, sizeof (bandWeight));
+        std::memcpy (bandLowWeight, bandLowWeightTarget, sizeof (bandLowWeight));
         plainGain = plainGainTarget;
 
         if (ramping)
@@ -1889,8 +2007,21 @@ private:
             recentPower[b] += weightCoef * (bandPower[b] - recentPower[b]);
 
             const auto steady = std::min (in, std::exp ((own[b] + steadyMarginDb) / dbPerNeper));
-            ceilingLevel[b] += ceilingCoef * (steady - ceilingLevel[b]);
             middleLevel[b] += middleCoef * (steady - middleLevel[b]);
+
+            // The level the ceiling is judged on: the mean of the quick level since the band last changed its level
+            // (the quick level ceilingSnapDb away from it), over ceilingTime at most. A steady band is read steadily;
+            // a burst, or the end of one, is a new level at once.
+            if (ceilingCount[b] <= 0 || std::abs (db (quick[b]) - db (ceilingLevel[b])) > ceilingSnapDb)
+            {
+                ceilingLevel[b] = quick[b];
+                ceilingCount[b] = 1;
+            }
+            else
+            {
+                ceilingCount[b] = std::min (ceilingCount[b] + 1, ceilingTicks);
+                ceilingLevel[b] += (quick[b] - ceilingLevel[b]) / ceilingCount[b];
+            }
 
             // decayed below -300 dB: cleared, like the rest of the state, rather than left to turn into denormals
             for (auto* state : { &quick1[b], &quick[b], &recentPower[b], &ceilingLevel[b], &middleLevel[b] })
@@ -1942,107 +2073,74 @@ private:
         else
             std::fill (std::begin (withheld), std::end (withheld), 0.0);
 
-        double kept[numBands];
+        double kept[numBands], keptPower[numBands];
         auto shared = 1.0;
+        auto holding = false;
 
         for (int b = 0; b < numBands; ++b)
+        {
             kept[b] = 1.0 - depth * withheld[b];
+            keptPower[b] = 1.0;
+            holding = holding || kept[b] < 1.0 || cut[b] > 0.0;
+        }
 
-        if (depth > 0.0)
+        if (depth > 0.0 && holding)
         {
-            // What each band that matters could keep with the bank taking no more than broadCut of it; a
-            // band pulls the plain gain down only together with a neighbour (a broad stretch of the
-            // spectrum), so that one narrow band (a resonance, an "s") is the bank's alone.
-            double could[numBands];
-
-            for (int b = 0; b < numBands; ++b)
-            {
-                const auto matters = b > 0 && bandOn[b] && bandLift[b] >= sharedFraction * liftMost;
-                could[b] = matters ? kept[b] / (1.0 - broadCut) : -1.0;
-            }
+            // The plain gain: what EVERY band of the range wants withheld (on a pink balance, or on anything
+            // brighter, the broad work is one clean gain); a band that wants nothing withheld leaves it at 1.
+            auto most = -1.0, reach = 0.0;
 
             for (int b = 1; b < numBands; ++b)
-            {
-                if (could[b] < 0.0)
-                    continue;
+                if (bandOn[b])
+                    reach = std::max (reach, pointPower[b]);
 
-                auto most = could[b];
+            for (int b = 1; b < numBands; ++b)
+                if (bandOn[b] && pointPower[b] >= sharedFraction * reach)
+                    most = std::max (most, kept[b]);
 
-                for (int other = std::max (1, b - broadReach); other <= std::min (numBands - 1, b + broadReach); ++other)
-                    most = std::max (most, could[other]);
-
-                shared = std::min (shared, most);
-            }
-
-            shared = juce::jlimit (1.0e-3, 1.0, shared);
+            shared = most < 0.0 ? 1.0 : juce::jlimit (1.0e-3, 1.0, most);
+            solveCuts (kept, shared, mix.b * std::sqrt (crushPowerGain()), keptPower);
         }
-
-        // Each band's share: what it keeps over the plain gain, less 1. A band that keeps more than the plain gain
-        // gets it only as far as its added signal is in phase with the dry one (elsewhere a band-pass gain would
-        // turn the phase, not raise the level); a band that keeps less may lose no more than it can without the
-        // output falling below the dry signal.
-        double share[numBands] = {};
-
-        for (int b = 1; b < numBands; ++b)
+        else
         {
-            if (! bandOn[b])
-                continue;
-
-            const auto v = kept[b] / shared - 1.0;
-
-            if (v > 0.0)
-            {
-                const auto phase = bandMost[b] / mostWithheld;
-                share[b] = std::min (v, smoothMore) * phase * phase;
-            }
-            else
-            {
-                share[b] = std::max (v, -smoothMostOf[b]);
-            }
+            std::fill (std::begin (cut), std::end (cut), 0.0);
         }
 
-        // Neighbouring bands overlap: each band's share over what all would do on its centre. With Smooth on, the
-        // weights move towards those that give every band's centre exactly its share (in phase): a deep cut next
-        // to shallow ones, a resonance withheld while its neighbours keep their lift, is more than the share over
-        // the overlap can do.
-        double weights[numBands];
+        // The cuts as the bank realises them: the partial fractions of their product, a weight on each band's
+        // held output and one on its low-pass output.
+        auto lowPass = false;
 
         for (int b = 0; b < numBands; ++b)
         {
-            auto weight = 0.0;
+            auto held = 0.0, low = 0.0;
 
-            if (! same (share[b], 0.0))
+            if (cut[b] > 0.0)
             {
-                auto all = 0.0;
+                auto real = cut[b] * residueRe[b], imaginary = cut[b] * residueIm[b];
 
                 for (int other = 1; other < numBands; ++other)
-                    all += overlap[b][other] * std::abs (share[other]);
+                {
+                    if (other == b || ! (cut[other] > 0.0))
+                        continue;
 
-                weight = share[b] * std::abs (share[b]) / all;
+                    const auto fr = 1.0 - cut[other] * poleHeldRe[b][other], fi = -cut[other] * poleHeldIm[b][other];
+                    const auto next = real * fr - imaginary * fi;
+                    imaginary = real * fi + imaginary * fr;
+                    real = next;
+                }
+
+                held = 2.0 * real / bandDamping[b];
+                low = -2.0 * (real * poleRe[b] + imaginary * poleIm[b]);
             }
 
-            weights[b] = weight;
-        }
-
-        if (depth > 0.0)
-        {
-            for (int b = 1; b < numBands; ++b)
-            {
-                auto exact = 0.0;
-
-                for (int other = 1; other < numBands; ++other)
-                    exact += overlapInverse[b][other] * share[other];
-
-                weights[b] += depth * (exact - weights[b]);
-            }
-        }
-
-        for (int b = 0; b < numBands; ++b)
-        {
-            bandWeightTarget[b] = static_cast<float> (weights[b]);
+            bandWeightTarget[b] = static_cast<float> (held);
             bandWeightStep[b] = (bandWeightTarget[b] - bandWeight[b]) / static_cast<float> (ticksEvery);
+            bandLowWeightTarget[b] = static_cast<float> (low);
+            bandLowWeightStep[b] = (bandLowWeightTarget[b] - bandLowWeight[b]) / static_cast<float> (ticksEvery);
+            lowPass = lowPass || ! same (bandLowWeightTarget[b], 0.0f) || ! same (bandLowWeight[b], 0.0f);
         }
 
+        bandLowPass = lowPass;
         plainGainTarget = static_cast<float> (shared);
         plainGainStep = (plainGainTarget - plainGain) / static_cast<float> (ticksEvery);
 
@@ -2060,8 +2158,7 @@ private:
                 if (! bandOn[b])
                     continue;
 
-                const auto keptWith = shared * (1.0 + share[b]);
-                with += rangeShare[b] * recentPower[b] * keptWith * keptWith;
+                with += rangeShare[b] * recentPower[b] * keptPower[b];
                 without += rangeShare[b] * recentPower[b];
             }
 
@@ -2078,6 +2175,107 @@ private:
         std::uint32_t bits;
         std::memcpy (&bits, &heldBackFloat, sizeof (bits));
         heldBackReading.store (bits, std::memory_order_relaxed);
+    }
+
+    /** The bank's cuts for what Smooth wants kept. kept[b]: the part of what is added that band b is to keep,
+        as a plain gain on it would (the law's); shared: the plain gain; drive: the mix and the crush, as heard.
+        The bank is a product of cuts, prod (1 - cut[k] held[k]) (each a minimum-phase dip on its band, never over
+        1), so a deep cut stays deep whatever its neighbours do. One Gauss-Seidel sweep per control period, from the
+        cuts of the last one: band by band, the cut that brings the band's output (the mean square over its
+        bandPoints frequencies, with the other bands' cuts as they are) to what the plain gain kept[b] would give
+        there; never deeper than smoothMost, nor than keeps the output from falling below the dry signal next to the
+        band (deepestCutFor, on what is added on each of those frequencies as the other bands leave it). Writes cut[]
+        and, for the held-back reading, what each band keeps of the power added in it (keptPower). */
+    void solveCuts (const double* kept, double shared, double drive, double* keptPower) noexcept
+    {
+        const auto gain = drive * shared;
+
+        for (int b = 0; b < numBands; ++b)
+        {
+            keptPower[b] = shared * shared;
+
+            if (! bandOn[b])
+            {
+                cut[b] = 0.0;
+                continue;
+            }
+
+            // what the other bands' cuts leave on this band's frequencies
+            double zr[bandPoints], zi[bandPoints];
+
+            for (int m = 0; m < bandPoints; ++m)
+            {
+                zr[m] = 1.0;
+                zi[m] = 0.0;
+            }
+
+            for (int other = 1; other < numBands; ++other)
+            {
+                if (other == b || ! (cut[other] > 0.0))
+                    continue;
+
+                for (int m = 0; m < bandPoints; ++m)
+                {
+                    const auto fr = 1.0 - cut[other] * heldRe[b][other][m], fi = -cut[other] * heldIm[b][other][m];
+                    const auto next = zr[m] * fr - zi[m] * fi;
+                    zi[m] = zr[m] * fi + zi[m] * fr;
+                    zr[m] = next;
+                }
+            }
+
+            auto c = 0.0;
+
+            if (b > 0)
+            {
+                // out = e - c d on each frequency: e = 1 + a z, d = a z held (a: what is added, as heard)
+                const auto relative = std::min (1.0, kept[b] / shared);
+                auto sumX = 0.0, sumD = 0.0, sumE = 0.0, aim = 0.0, most = smoothMost;
+
+                for (int m = 0; m < bandPoints; ++m)
+                {
+                    const auto ar = gain * addedRe[b][m], ai = gain * addedIm[b][m];
+                    const auto pr = ar * zr[m] - ai * zi[m], pim = ar * zi[m] + ai * zr[m];
+                    const auto er = 1.0 + pr, ei = pim;
+                    const auto dr = pr * heldRe[b][b][m] - pim * heldIm[b][b][m], di = pr * heldIm[b][b][m] + pim * heldRe[b][b][m];
+                    sumX += er * dr + ei * di;
+                    sumD += dr * dr + di * di;
+                    sumE += er * er + ei * ei;
+                    most = std::min (most, deepestCutFor (pr, pim));
+
+                    const auto tr = 1.0 + relative * ar, ti = relative * ai;
+                    aim += tr * tr + ti * ti;
+                }
+
+                // (a band that is to keep all it has gets a cut only where its neighbours' cuts, which turn what is
+                // added towards the dry signal's phase around the edges of the range, would leave it MORE than the
+                // plain lift: nothing is added beyond the knob. Its own cut is no cure for what they take from it.)
+                if (sumD > 1.0e-18)
+                {
+                    const auto discriminant = sumX * sumX - sumD * (sumE - aim);
+                    c = discriminant > 0.0 ? (sumX - std::sqrt (discriminant)) / sumD : sumX / sumD;
+                    c = juce::jlimit (0.0, most, c);
+                }
+
+                // The cut moves towards that smoothly (the limit steps when a neighbour's cut moves), and stays
+                // within the limit as it is now.
+                c = std::min (most, cut[b] + cutCoef * (c - cut[b]));
+
+                if (c < 1.0e-6)
+                    c = 0.0;
+            }
+
+            cut[b] = c;
+
+            auto power = 0.0;
+
+            for (int m = 0; m < bandPoints; ++m)
+            {
+                const auto fr = 1.0 - c * heldRe[b][b][m], fi = -c * heldIm[b][b][m];
+                power += (zr[m] * zr[m] + zi[m] * zi[m]) * (fr * fr + fi * fi);
+            }
+
+            keptPower[b] = shared * shared * power / bandPoints;
+        }
     }
 
     /** Smooth's law: from the bank's detectors, how much of each band's lift to withhold, smoothed: quick up,
@@ -2104,7 +2302,7 @@ private:
                 // up by 1 + 2 v g re(a) + v^2 g^2 |a|^2 (averaged over the band for a pink spectrum); it may
                 // go up until the band is ceilingDb over the pink balance, and no further.
                 const auto g = drive;
-                const auto real = g * bandReal[b] / bandPink[b], size2 = g * g * bandLift[b] / bandPink[b];
+                const auto real = g * pointReal[b], size2 = g * g * pointPower[b];
                 const auto withheldFor = [&] (double levelDbHere, double allowanceDb)
                 {
                     const auto room = std::exp ((balanceDb + allowanceDb - levelDbHere) / dbPerNeper) - 1.0;
@@ -2118,7 +2316,16 @@ private:
                     return juce::jlimit (0.0, 1.0, 1.0 - (std::sqrt (real * real + size2 * room) - real) / size2);
                 };
 
-                wanted = std::max (withheldFor (db (ceilingLevel[b]), ceilingDb), withheldFor (quickDb[b], ceilingDb + quickMarginDb));
+                // ... judged on the band's level since it last changed, sharpened towards what its own third
+                // octave holds (the bands overlap: a band next to a bump reads some of the bump)
+                auto own3 = 0.0;
+
+                for (int other = 0; other < numBands; ++other)
+                    own3 += unmix[b][other] * ceilingLevel[other];
+
+                const auto level = juce::jlimit (unmixLeast * ceilingLevel[b], unmixMost * ceilingLevel[b],
+                                                 ceilingLevel[b] + unmixAmount * (own3 - ceilingLevel[b]));
+                wanted = withheldFor (db (level), ceilingDb);
 
                 // A hard "s" or a spitty transient: the band's quick level far over its own usual level, and
                 // further over it than a band an octave away is over its own (a drum hit lifts them all).
@@ -2133,13 +2340,21 @@ private:
                 {
                     // Both of these judge the band as it sounds now: its 100 ms level, or its quick level if that
                     // is well under it (what is left of a burst in the slower level is not a resonance).
-                    const auto hereDb = std::min ({ middleDb[b], quickDb[b] + soundingDb, own[b] + usualDb });
+                    const auto hereDb = std::min ({ middleDb[b], quickDb[b] + soundingDb, own[b] + usualDb, db (ceilingLevel[b]) + settledDb });
 
                     // A resonance: the band over the bands two places either side.
                     const auto below = std::max (b - envelopeReach, 0), above = std::min (b + envelopeReach, numBands - 1);
                     const auto envelope = bandOn[above] ? 0.5 * (middleDb[below] + middleDb[above]) : middleDb[below];
+
+                    // ... and narrow: under a peak wider than a band or two (a region that stands out: the ceiling's
+                    // business) those bands still stand well over the bands three places either side.
+                    const auto farBelow = std::max (b - narrowReach, 0), farAbove = std::min (b + narrowReach, numBands - 1);
+                    const auto beyond = bandOn[farAbove] ? 0.5 * (middleDb[farBelow] + middleDb[farAbove])
+                                                         : (bandOn[above] ? 0.5 * (middleDb[farBelow] + middleDb[above]) : middleDb[farBelow]);
+                    const auto spread = (envelope - beyond) / std::max (hereDb - beyond, narrowLeastDb);
                     wanted = std::max (wanted, knee (hereDb - envelope, ringLowDb, ringHighDb)
-                                                   * knee (hereDb - balanceDb, ringGateLowDb, ringGateHighDb));
+                                                   * knee (hereDb - balanceDb, ringGateLowDb, ringGateHighDb)
+                                                   * (1.0 - knee (spread, narrowLow, narrowHigh)));
 
                     // The presence zone standing out: over the line from the octave below (the body for the
                     // lowest bands) to the octave above.
@@ -2150,8 +2365,11 @@ private:
                         const auto lowDb = down >= 0 ? middleDb[down] : balanceDb;
                         const auto lowHz = down >= 0 ? bandCentre[down] : bodyHz;
                         const auto line = lowDb + (middleDb[up] - lowDb) * std::log (bandCentre[b] / lowHz) / std::log (bandCentre[up] / lowHz);
-                        wanted = std::max (wanted, knee (hereDb - line, presenceLowDb, presenceHighDb)
-                                                       * knee (hereDb - balanceDb, presenceGateLowDb, presenceGateHighDb));
+                        const auto forward = knee (hereDb - line, presenceLowDb, presenceHighDb)
+                                             * knee (hereDb - balanceDb, presenceGateLowDb, presenceGateHighDb);
+
+                        if (forward > 0.0)
+                            wanted = std::max (wanted, withheldFor (db (level), ceilingDb - presenceDropDb * forward));
                     }
                 }
 
@@ -2526,13 +2744,23 @@ private:
 
     /** The bank for one segment: on what has just been added, the band energies for the
         detector, and the weighted bands added back in place; everything added gets Smooth's
-        plain gain. */
+        plain gain. The low-pass outputs are added only while a band has a weight on its own
+        (Smooth holding back): without them the loop is the one it has always been. */
     void smoothSegment (float* const* io, int channels, int start, int length) noexcept
+    {
+        if (bandLowPass)
+            smoothSegmentWith<true> (io, channels, start, length);
+        else
+            smoothSegmentWith<false> (io, channels, start, length);
+    }
+
+    template <bool lowPass>
+    void smoothSegmentWith (float* const* io, int channels, int start, int length) noexcept
     {
         const auto perTick = static_cast<size_t> (ticksEvery);
         const auto count = static_cast<size_t> (length);
         const auto commonStep = plainGainStep;
-        float weight[numBands];
+        float weight[numBands], lowWeight[numBands];
         auto common = plainGain;
 
         for (int channel = 0; channel < channels; ++channel)
@@ -2548,6 +2776,7 @@ private:
             std::memcpy (s2, bandState2.data() + ch * numBands, sizeof (s2));
             std::memcpy (energy, bandEnergy.data() + ch * numBands, sizeof (energy));
             std::memcpy (weight, bandWeight, sizeof (weight));      // the same ramp for every channel
+            std::memcpy (lowWeight, bandLowWeight, sizeof (lowWeight));
 
             auto body1 = bodyState1[ch];
             auto body2 = bodyState2[ch];
@@ -2568,7 +2797,16 @@ private:
                     const auto heard = bandHeard1[b] * v1 + bandHeard3[b] * v3;
                     energy[b] += heard * heard;
                     weight[b] += bandWeightStep[b];
-                    part[b] = weight[b] * (bandHeld[b] * v1);
+
+                    if constexpr (lowPass)
+                    {
+                        lowWeight[b] += bandLowWeightStep[b];
+                        part[b] = weight[b] * (bandHeld[b] * v1) + lowWeight[b] * v2;
+                    }
+                    else
+                    {
+                        part[b] = weight[b] * (bandHeld[b] * v1);
+                    }
                 }
 
                 const auto held = ((part[0] + part[1]) + (part[2] + part[3]))
@@ -2597,6 +2835,7 @@ private:
         }
 
         std::memcpy (bandWeight, weight, sizeof (weight));
+        std::memcpy (bandLowWeight, lowWeight, sizeof (lowWeight));
         plainGain = common;
     }
 
@@ -3037,16 +3276,31 @@ private:
     float bodyG = 0.0f, bodyC1 = 0.0f, bodyC2 = 0.0f, bodyHeard1 = 0.0f, bodyHeard3 = 0.0f;
     std::vector<float> bandState1, bandState2, bandEnergy, bodyState1, bodyState2, bodyEnergy;
     float bandWeight[numBands] = {}, bandWeightTarget[numBands] = {}, bandWeightStep[numBands] = {};
+    float bandLowWeight[numBands] = {}, bandLowWeightTarget[numBands] = {}, bandLowWeightStep[numBands] = {};
+    bool bandLowPass = false;                   // a band has a weight on its low-pass output
 
     // Smooth: what depends on the sample rate only ...
     bool bandOn[numBands] = {};
     double centreTan[numBands] = {}, gridTan[liftGridSize] = {};
-    double liftWeights[numBands][liftGridSize] = {}, overlap[numBands][numBands] = {}, overlapInverse[numBands][numBands] = {};
+    double liftWeights[numBands][liftGridSize] = {};
+
+    // ... the bank as a product of cuts: every band's frequencies (tan (pi f / sr)) and every band's held output
+    // on them ([band][other][frequency]); each band's damping, its pole and the residue of its own unit cut there
+    // (in its own variable), every other band's held output on that pole; and the inverse of the bands' overlap
+    // (what each third octave holds by itself, from the bands' powers)
+    double pointTan[numBands][bandPoints] = {};
+    double heldRe[numBands][numBands][bandPoints] = {}, heldIm[numBands][numBands][bandPoints] = {};
+    double bandDamping[numBands] = {}, poleRe[numBands] = {}, poleIm[numBands] = {}, residueRe[numBands] = {}, residueIm[numBands] = {};
+    double poleHeldRe[numBands][numBands] = {}, poleHeldIm[numBands][numBands] = {};
+    double unmixBase[numBands][numBands] = {};
+    int ceilingTicks = 1;
     double bodyReference = 1.0;
     double bandLevelCoef = 0.0, bodyReleaseCoef = 0.0;
 
     // ... what depends on the lift ...
-    double bandLift[numBands] = {}, bandMost[numBands] = {};
+    double bandLift[numBands] = {};
+    double addedRe[numBands][bandPoints] = {}, addedIm[numBands][bandPoints] = {};   // what it adds on the bands' frequencies
+    double unmix[numBands][numBands] = {};      // the sharpening of the ceiling's levels (see computeLift)
     bool liftKnown = false;
 
     // ... and the detector's state
@@ -3056,15 +3310,17 @@ private:
     // Smooth's law: what depends on the sample rate only (each band's centre, and what a
     // pink spectrum leaves in it without the lift) ...
     double bandCentre[numBands] = {}, bandPink[numBands] = {};
-    double ceilingCoef = 0.0, middleCoef = 0.0, smoothAttackCoef = 0.0, smoothReleaseCoef = 0.0, heldBackCoef = 0.0;
+    double ceilingCoef = 0.0, middleCoef = 0.0, smoothAttackCoef = 0.0, smoothReleaseCoef = 0.0, heldBackCoef = 0.0, cutCoef = 0.0;
 
     // ... what depends on the lift (the in-phase part of what is added, as bandLift has its power, and
     // the most a band may withhold) ...
-    double bandReal[numBands] = {}, smoothMostOf[numBands] = {};
+    double pointReal[numBands] = {}, pointPower[numBands] = {};
 
     // ... and its own detectors: each band over 300 ms and over 60 ms, the body over 300 ms and the
     // balance drawn through it, and the held-back reading in dB
     double ceilingLevel[numBands] = {}, middleLevel[numBands] = {};
+    int ceilingCount[numBands] = {};            // control periods in ceilingLevel's mean
+    double cut[numBands] = {};                  // the bank's cuts (see solveCuts)
     double balanceLevel = 0.0, balanceSlow = 0.0, balance = 0.0, heldBackDb = 0.0;
 
     // The bank's quick levels and every band's own usual level: what depends on the sample rate only ...
