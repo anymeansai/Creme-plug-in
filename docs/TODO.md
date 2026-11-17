@@ -3,7 +3,7 @@
 ## Next session
 
 1. **Clickable zone labels.** Clicking CREAM sets the range to 4–16 kHz, and clicking AIR sets it to 10–20 kHz. Each click is one host gesture covering both parameters, so the host can undo it in one step. The work is already specified in the workflow script `creme-clickable-zones` and scheduled for Monday 16 November, 10 pm MST.
-2. **Licence activation.** This needs the decisions marked **Decide** below before it is built. It also needs the activation server to exist.
+2. **Licence activation.** Waits for launch: the plug-in is still in testing and the activation server does not exist yet. The decisions are recorded below.
 
 ## Licence activation (reviewed brief)
 
@@ -72,14 +72,16 @@ As written, "save the token and never ask again" means **any** file with **any**
 - pluginval at strictness 10, CI, the tests and the snapshot tool must all run **unactivated**. They make no network calls and open no blocking dialogs.
 - Unactivated audio must behave the way decided below.
 
-### Decide before building
+### Decided (user, 16 November)
 
-1. **What the plug-in does before activation.** Options:
-   - Pass the audio through untouched with the panel on top. This is common and is what pluginval sees.
-   - Process fully and nag.
-   - A time-limited trial. That needs dates and tamper handling.
-2. **Does the server exist yet?** The `SERVER_BASE_URL`, the response formats and the token signing scheme have to match it. If it does not exist, it needs to be built or chosen. Shops such as Paddle and Gumroad and licensing services each have their own APIs.
-3. **The support address `support@anymeansaudio.com`.** Confirm it is the right domain. The developer name in the plug-in is "AnyMeans".
-4. **Revoking licences.** Fully offline after activation means a refunded or charged-back key keeps working on machines already activated. Is that acceptable?
-5. **Privacy.** Add a line to the README and the activation panel saying what is sent: the key, an anonymous hashed machine ID and the product ID.
-6. **JUCE licence for selling.** Under JUCE 8's Starter licence there is a revenue cap. Above it, a paid JUCE licence is needed. Check the current terms on juce.com before launch.
+1. **Before activation the plug-in does not work.** It passes the audio through untouched and shows the key panel. There is no trial. ("Eventually all of the plugins will need to have an activation key to work.")
+2. **Not yet.** The plug-in is still in testing, so activation stays out of the builds for now. When it is built, it goes behind one build switch so test builds can run without a key.
+3. **The server does not exist yet.** It has to be built before the plug-in side can be finished, because the address, the replies and the token signing must match. One server should serve every AnyMeans plug-in, told apart by `productId`.
+4. **Support address:** `support@anymeansaudio.com` is correct.
+5. **No refunds on digital downloads**, so licences never need revoking and running fully offline after activation is fine.
+
+### Still to do before launch
+
+- **Build the activation server** (activate, deactivate, signed tokens, a way to issue keys when someone buys).
+- **Privacy.** Add a line to the README and the activation panel saying what is sent: the key, an anonymous hashed machine ID and the product ID.
+- **JUCE licence for selling.** Under JUCE 8's Starter licence there is a revenue cap. Above it, a paid JUCE licence is needed. Check the current terms on juce.com before launch.
