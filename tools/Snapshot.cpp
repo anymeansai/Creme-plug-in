@@ -18,9 +18,14 @@
 //   creme-<look>-smooth-quiet.png      Smooth on and holding back nothing, BALANCE reading -3 dB
 //   creme-<look>-tooltip-balance.png   BALANCE's tooltip, reading -2.5 dB
 //   creme-<look>-tooltip-smooth.png    the Smooth lights' tooltip, holding back 2.1 dB
-//   creme-<look>-tooltip-cream.png     the range's CREAM zone tooltip: the representative state, the Range at its default
-//   creme-<look>-tooltip-air.png       the range's AIR zone tooltip
+//   creme-<look>-tooltip-cream.png     the range's CREAM zone tooltip, the pointer on the zone's name: the representative
+//                                      state, the Range at its default
+//   creme-<look>-tooltip-air.png       the range's AIR zone tooltip, the pointer on the zone's name
+//   creme-<look>-hover-cream.png       the representative state with the pointer on CREAM's name: the zone lit, to be clicked
+//   creme-<look>-hover-air.png         the same with the pointer on AIR's name
 //   creme-<look>-zones-smooth.png      both zones in Smooth's accent: the Range at its default, Smooth on
+//   creme-<look>-hover-cream-smooth.png  the same with the pointer on CREAM's name
+//   creme-<look>-hover-air-smooth.png    and on AIR's name
 //   creme-<look>-menu.png              with the settings menu open
 //   creme-<look>-help.png              with the how-to open
 //   creme-<look>-edit.png              while a value is being typed
@@ -31,7 +36,7 @@
 //   creme-<look>-live-<size>.png       at 150, 125 and 75 %, one image pixel per logical pixel: Smooth on and
 //                                      holding back 2 dB, BALANCE reading +2.5 dB
 //
-// The first twenty-four are rendered at <pixel-scale> image pixels per logical pixel
+// The first twenty-five are rendered at <pixel-scale> image pixels per logical pixel
 // (default 2, i.e. as on a HiDPI display). Smooth is off in all but those that show it on,
 // the how-to is closed in all but the one that shows it, and the meter has no reading
 // (BALANCE idle, Smooth's lights dim) in all but those that give it one.
@@ -46,7 +51,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
-#include <cmath>
 #include <iostream>
 #include <utility>
 
@@ -285,10 +289,8 @@ int main (int argc, char* argv[])
             onScreen (makeReading (-1.0f, 3.0f), [&] { save (base + "-smooth-active", pixelScale); });
             onScreen (makeReading (-3.0f, 0.0f), [&] { save (base + "-smooth-quiet", pixelScale); });
 
-            // Tooltips: shown as if the pointer had come to rest on each read-out. The range's
-            // depends on where the pointer is, and there is no pointer here: it is given.
-            const auto showTooltip = [&] (const char* id, juce::Point<int> offset, const juce::String& suffix,
-                                          const juce::String& givenTip = {})
+            // Tooltips: shown as if the pointer had come to rest on each read-out.
+            const auto showTooltip = [&] (const char* id, juce::Point<int> offset, const juce::String& suffix)
             {
                 auto* target = findComponentWithId (editor, id);
                 auto* tooltips = findTooltipWindow (editor);
@@ -301,36 +303,55 @@ int main (int argc, char* argv[])
                     return;
                 }
 
-                tooltips->displayTip (target->localPointToGlobal (offset), givenTip.isNotEmpty() ? givenTip : client->getTooltip());
+                tooltips->displayTip (target->localPointToGlobal (offset), client->getTooltip());
                 save (base + suffix, pixelScale);
                 tooltips->hideTip();
             };
 
-            // On the zones' names: CREAM's under the scale at 8 kHz, AIR's over the track at 14 kHz.
-            const auto onZoneName = [&] (float hz, int y)
+            // One of the range's zones as it is with the pointer on its name: lit. There is no
+            // pointer here, so the zone's button is told that it is under one. The action is
+            // given the middle of the button.
+            const auto withPointerOn = [&] (const char* zoneId, auto&& action)
             {
-                const auto* range = findComponentWithId (editor, "range");
-                const auto width = range != nullptr ? static_cast<float> (range->getWidth()) : 0.0f;
-                const auto proportion = std::log (hz / creme::params::trackMinHz) / std::log (creme::params::trackMaxHz / creme::params::trackMinHz);
-                return juce::Point<int> (juce::roundToInt (14.0f + (width - 28.0f) * proportion), y);   // the track is inset by 14
+                if (auto* zone = dynamic_cast<juce::Button*> (findComponentWithId (editor, zoneId)))
+                {
+                    zone->setState (juce::Button::buttonOver);
+                    action (zone->getLocalBounds().getCentre());
+                    zone->setState (juce::Button::buttonNormal);
+                }
+                else
+                {
+                    std::cerr << "No zone " << zoneId << std::endl;
+                    ok = false;
+                }
             };
+
+            const auto* const creamZone = creme::ui::RangeSlider::creamZoneId;
+            const auto* const airZone = creme::ui::RangeSlider::airZoneId;
 
             onScreen (makeReading (-2.5f, 2.1f), [&]
             {
                 showTooltip ("balance", { 230, 25 }, "-tooltip-balance");
                 showTooltip ("smooth-activity", { 32, 7 }, "-tooltip-smooth");
-                showTooltip ("range", onZoneName (14142.0f, 21), "-tooltip-air", creme::ui::RangeSlider::getAirZoneTooltip());
+                withPointerOn (airZone, [&] (juce::Point<int> middle) { showTooltip (airZone, middle, "-tooltip-air"); });
             });
 
+            // The zones lit: first with Smooth off, in the look's own accent.
             setRepresentativeState (host.state, false);
+            pump (50);
+            withPointerOn (creamZone, [&] (juce::Point<int>) { save (base + "-hover-cream", pixelScale); });
+            withPointerOn (airZone, [&] (juce::Point<int>) { save (base + "-hover-air", pixelScale); });
+
             setParameterToDefault (host.state, creme::params::id::lowFreq);
             setParameterToDefault (host.state, creme::params::id::highFreq);
             pump (50);
-            showTooltip ("range", onZoneName (8000.0f, 77), "-tooltip-cream", creme::ui::RangeSlider::getCreamZoneTooltip());
+            withPointerOn (creamZone, [&] (juce::Point<int> middle) { showTooltip (creamZone, middle, "-tooltip-cream"); });
 
             setParameter (host.state, creme::params::id::smooth, 1.0f);
             pump (50);
             save (base + "-zones-smooth", pixelScale);
+            withPointerOn (creamZone, [&] (juce::Point<int>) { save (base + "-hover-cream-smooth", pixelScale); });
+            withPointerOn (airZone, [&] (juce::Point<int>) { save (base + "-hover-air-smooth", pixelScale); });
 
             setRepresentativeState (host.state, false);
             pump (50);

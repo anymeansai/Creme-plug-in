@@ -5,6 +5,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <utility>
+#include <vector>
 
 namespace creme::ui
 {
@@ -34,16 +35,29 @@ namespace
     constexpr float creamCornerRadius = 2.0f;
     constexpr float creamLabelGap = 5.0f;       // between the name and the line on either side
     const char* const creamLabel = "CREAM";
-    const char* const creamTooltip = "The creamy zone (about 4\xe2\x80\x93" "16\xc2\xa0kHz): set the range here for a smooth, silky top.";
-    const char* const creamDescription = "The creamy zone, about 4 to 16 kHz: set the range here for a smooth, silky top.";
+    const char* const creamTooltip = "The creamy zone (about 4\xe2\x80\x93" "16\xc2\xa0kHz): click to set the range here "
+                                     "for a smooth, silky top.";
+    const char* const creamDescription = "The creamy zone, about 4 to 16 kHz: press to set the range here for a smooth, silky top.";
 
     // The AIR zone
     constexpr float airBandHeight = 12.0f;      // the tint on the track, centred on it
     constexpr float airLabelCentreY = 21.0f;    // "AIR", over the middle of the zone
+    constexpr float airLabelRoomX = 12.0f;      // how far either side of the name a press still counts,
+    constexpr float airLabelRoomAbove = 9.0f;   // and how far above it; below, it counts down to the track's own band
     const char* const airLabel = "AIR";
-    const char* const airTooltip = "Air only (10\xe2\x80\x93" "20\xc2\xa0kHz): move the low handle up here to add air "
+    const char* const airTooltip = "Air only (10\xe2\x80\x93" "20\xc2\xa0kHz): click to set the range here, to add air "
                                    "without touching the upper mids.";
-    const char* const airDescription = "Air only, 10 to 20 kHz: move the low handle up here to add air without touching the upper mids.";
+    const char* const airDescription = "Air only, 10 to 20 kHz: press to set the range here, to add air without touching the upper mids.";
+
+    // A zone under the pointer, or holding the keyboard focus, is lit: its name in the ink and
+    // its mark stronger. Pressed, it flashes: brighter still at once, then fading back.
+    constexpr float creamLitLineWidth = 1.75f;  // the bracket while lit
+    constexpr float creamFlashWash = 0.3f;      // the accent washed between the bracket's ends, at the height of the flash
+    constexpr float airLitTint = 0.75f;         // how much stronger the tint gets while lit, as a part of what it has,
+    constexpr float airFlashTint = 2.0f;        // and at the height of the flash
+    constexpr int flashMilliseconds = 480;
+    constexpr float focusRingRoomX = 6.0f;      // the keyboard-focus outline, around a zone's name
+    constexpr float focusRingHeight = 14.0f;
 
     constexpr float handleHitRadius = metrics::thumbDiameter * 0.5f + 5.0f;
     constexpr float grabBand = 13.0f;           // how far above or below the track the pointer still acts on it
@@ -154,27 +168,138 @@ private:
 };
 
 //==============================================================================
-/** Stands in for one of the marked zones towards assistive technology: an invisible child
-    over the zone that reads as a piece of text. Like the zone, it takes no clicks.
+/** One of the marked zones as something to press: an invisible button over the zone's name
+    (for CREAM, over its bracket as well). The slider draws the zone, and lights it while
+    this is under the pointer or holds the keyboard focus; this takes the click, the keys
+    and a screen reader's press, and sets the range to the zone.
+
+    A click does not take the keyboard focus: the keys stay with whatever had them, so that
+    Space after a click still reaches the host and starts playback. The wheel is not this
+    button's: it goes on to the slider, which moves the handle nearest the pointer, as it
+    does next to the button.
 */
-class RangeSlider::ZoneProxy final : public juce::Component
+class RangeSlider::ZoneButton final : public juce::Button
 {
 public:
-    ZoneProxy (const juce::String& name, const juce::String& text)
+    ZoneButton (RangeSlider& ownerToUse, Zone zoneToSet, const juce::String& title,
+                const juce::String& description, const juce::String& tip)
+        : juce::Button (title), owner (ownerToUse), zone (zoneToSet)
     {
-        setTitle (name);
-        setDescription (text);
-        setInterceptsMouseClicks (false, false);
-        setWantsKeyboardFocus (false);
+        setTitle (title);
+        setDescription (description);
+        setTooltip (tip);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setWantsKeyboardFocus (true);
+        setMouseClickGrabsKeyboardFocus (false);
+    }
+
+    /** Under the pointer, held down, or holding keyboard focus that the keyboard gave it. */
+    bool isLit() const noexcept         { return isOver() || isDown() || showsFocus(); }
+    bool showsFocus() const noexcept    { return focusFromKeyboard && hasKeyboardFocus (false); }
+
+    void paintButton (juce::Graphics&, bool, bool) override {}      // the slider draws the zone
+    void buttonStateChanged() override                              { owner.repaint(); }
+
+    using juce::Button::clicked;
+
+    void clicked (const juce::ModifierKeys& mods) override
+    {
+        if (! mods.isPopupMenu())
+            owner.setRangeToZone (zone);
+    }
+
+    // As on the rest of the slider, a right-click is left alone.
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu())
+            juce::Button::mouseDown (e);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu())
+            juce::Button::mouseDrag (e);
+    }
+
+    /** Return presses any button; Space, on its own, presses this one as well. */
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (isEnabled() && key.isKeyCode (juce::KeyPress::spaceKey) && ! key.getModifiers().isAnyModifierKeyDown())
+        {
+            triggerClick();
+            return true;
+        }
+
+        return juce::Button::keyPressed (key);
+    }
+
+    void focusGained (FocusChangeType cause) override
+    {
+        focusFromKeyboard = cause != focusChangedByMouseClick;
+        juce::Button::focusGained (cause);
+        owner.repaint();
+    }
+
+    void focusLost (FocusChangeType cause) override
+    {
+        focusFromKeyboard = false;
+        juce::Button::focusLost (cause);
+        owner.repaint();
     }
 
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
     {
-        return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
+        return std::make_unique<juce::AccessibilityHandler> (*this,
+                                                             juce::AccessibilityRole::button,
+                                                             juce::AccessibilityActions().addAction (juce::AccessibilityActionType::press,
+                                                                                                     [this] { triggerClick(); }));
     }
 
 private:
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZoneProxy)
+    RangeSlider& owner;
+    const Zone zone;
+    bool focusFromKeyboard = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZoneButton)
+};
+
+//==============================================================================
+/** The window's own keyboard-focus order, with one exception. A click on the slider itself
+    (a handle, the track, the scale, the read-out) is not a click on a zone, and must not be
+    stopped by one on its way: asked which component takes the focus on the slider's behalf,
+    this passes the zones over, so that the focus goes where it went before the zones could
+    take it. Tab reaches the zones as it reaches everything else.
+*/
+class RangeSlider::FocusTraverser final : public juce::ComponentTraverser
+{
+public:
+    FocusTraverser (RangeSlider& ownerToUse, std::unique_ptr<juce::ComponentTraverser> windowsOwn)
+        : owner (ownerToUse), inner (std::move (windowsOwn))
+    {
+    }
+
+    juce::Component* getDefaultComponent (juce::Component* parent) override
+    {
+        if (parent != &owner)
+            return inner->getDefaultComponent (parent);
+
+        for (auto* candidate : inner->getAllComponents (parent))
+            if (candidate != owner.creamButton.get() && candidate != owner.airButton.get()
+                && candidate->getWantsKeyboardFocus() && owner.isParentOf (candidate))
+                return candidate;
+
+        return nullptr;
+    }
+
+    juce::Component* getNextComponent (juce::Component* current) override               { return inner->getNextComponent (current); }
+    juce::Component* getPreviousComponent (juce::Component* current) override           { return inner->getPreviousComponent (current); }
+    std::vector<juce::Component*> getAllComponents (juce::Component* parent) override   { return inner->getAllComponents (parent); }
+
+private:
+    RangeSlider& owner;
+    const std::unique_ptr<juce::ComponentTraverser> inner;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FocusTraverser)
 };
 
 //==============================================================================
@@ -243,7 +368,7 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
     setHelpText ("The part of the top that is smoothed and blended in. Drag a handle to move one edge, drag the "
                  "bar between the handles to move both, double-click a handle or the read-out to type a value, "
                  "double-click the track to reset. Two zones are marked: CREAM, about 4 to 16 kHz, for a smooth, "
-                 "silky top, and AIR, 10 to 20 kHz, for air only.");
+                 "silky top, and AIR, 10 to 20 kHz, for air only. Press one to set the range to it.");
     setWantsKeyboardFocus (false);
 
     lowProxy = std::make_unique<EdgeProxy> (*this, false);
@@ -253,17 +378,20 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
     addAndMakeVisible (*lowProxy);
     addAndMakeVisible (*highProxy);
 
-    creamProxy = std::make_unique<ZoneProxy> ("CREAM zone", creamDescription);
-    airProxy = std::make_unique<ZoneProxy> ("AIR zone", airDescription);
-    addAndMakeVisible (*creamProxy);
-    addAndMakeVisible (*airProxy);
+    creamButton = std::make_unique<ZoneButton> (*this, Zone::cream, "CREAM zone", creamDescription, getCreamZoneTooltip());
+    airButton = std::make_unique<ZoneButton> (*this, Zone::air, "AIR zone", airDescription, getAirZoneTooltip());
+    creamButton->setComponentID (creamZoneId);
+    airButton->setComponentID (airZoneId);
+    addAndMakeVisible (*creamButton);
+    addAndMakeVisible (*airButton);
 
-    // Screen readers go through the two edges first, then the zones, CREAM before AIR.
-    // (None of them takes the keyboard focus.)
+    // Screen readers go through the two edges first, then the zones, CREAM before AIR. The
+    // keyboard focus goes the same way: the edges do not take it, so within the slider it
+    // goes to CREAM and then to AIR.
     auto readingOrder = 0;
 
-    for (auto* proxy : std::initializer_list<juce::Component*> { lowProxy.get(), highProxy.get(), creamProxy.get(), airProxy.get() })
-        proxy->setExplicitFocusOrder (++readingOrder);
+    for (auto* child : std::initializer_list<juce::Component*> { lowProxy.get(), highProxy.get(), creamButton.get(), airButton.get() })
+        child->setExplicitFocusOrder (++readingOrder);
 
     if (lowParameter != nullptr && highParameter != nullptr)
     {
@@ -280,6 +408,7 @@ RangeSlider::RangeSlider (Skin& skinToUse, juce::AudioProcessorValueTreeState& s
 
 RangeSlider::~RangeSlider()
 {
+    stopTimer();
     hideValueEditor (false);    // in case the window closes while a value is being typed,
     endGesture();               // or in the middle of a drag
 }
@@ -369,55 +498,29 @@ RangeSlider::Part RangeSlider::getReadoutHalfAt (juce::Point<float> position) co
     return position.x < (text.lowRight + text.highLeft) * 0.5f ? Part::low : Part::high;
 }
 
-juce::Rectangle<float> RangeSlider::getCreamZoneArea() const noexcept
+juce::Rectangle<int> RangeSlider::getCreamZoneArea() const noexcept
 {
     // The bracket and its name, with a little room around them. The scale above and the
-    // read-out below stay outside.
+    // read-out below stay outside, and so does all of the track's own band.
     const auto left = xForProportion (proportionOf (creamZoneLowHz)) - 6.0f;
     const auto right = xForProportion (proportionOf (creamZoneHighHz)) + 6.0f;
     const auto top = creamCentreY - creamHookHeight - 3.0f;
     const auto bottom = creamCentreY + skin.getType (TextRole::tick).capHeight * 0.5f + 4.0f;
 
-    return { left, top, right - left, bottom - top };
+    return juce::Rectangle<float> (left, top, right - left, bottom - top).getSmallestIntegerContainer();
 }
 
-juce::Rectangle<float> RangeSlider::getAirZoneArea() const noexcept
+juce::Rectangle<int> RangeSlider::getAirLabelArea() const noexcept
 {
-    // From the top of its name to just below the tint, over the whole zone.
-    const auto left = xForProportion (proportionOf (airZoneLowHz)) - airBandHeight * 0.5f;
-    const auto right = xForProportion (proportionOf (airZoneHighHz)) + airBandHeight * 0.5f;
-    const auto top = airLabelCentreY - skin.getType (TextRole::tick).capHeight * 0.5f - 4.0f;
+    // The zone's name, with a little room either side and above. It ends where the pointer
+    // starts to act on the track: the tint, the handles and the bar under it are the track's.
+    const auto centreX = (xForProportion (proportionOf (airZoneLowHz)) + xForProportion (proportionOf (airZoneHighHz))) * 0.5f;
+    const auto halfWidth = skin.getTextWidth (TextRole::tick, airLabel) * 0.5f + airLabelRoomX;
+    const auto top = airLabelCentreY - skin.getType (TextRole::tick).capHeight * 0.5f - airLabelRoomAbove;
+    const auto bottom = static_cast<int> (std::floor (getTrackY() - grabBand));
 
-    return { left, top, right - left, getTrackY() + airBandHeight * 0.5f + 2.0f - top };
-}
-
-juce::String RangeSlider::getTooltip()
-{
-    if (draggedPart != Part::none || ! isMouseOver (false))
-        return {};
-
-    switch (getZoneAt (getMouseXYRelative().toFloat()))
-    {
-        case Zone::cream:   return getCreamZoneTooltip();
-        case Zone::air:     return getAirZoneTooltip();
-        case Zone::none:    break;
-    }
-
-    return {};
-}
-
-RangeSlider::Zone RangeSlider::getZoneAt (juce::Point<float> position) const noexcept
-{
-    if (getCreamZoneArea().contains (position))
-        return Zone::cream;
-
-    // On a handle, the handle is what the pointer is about.
-    const auto part = getPartAt (position);
-
-    if (getAirZoneArea().contains (position) && part != Part::low && part != Part::high)
-        return Zone::air;
-
-    return Zone::none;
+    return juce::Rectangle<float> (centreX - halfWidth, top, halfWidth * 2.0f, 1.0f).getSmallestIntegerContainer()
+               .withBottom (bottom);
 }
 
 juce::String RangeSlider::getCreamZoneTooltip()
@@ -552,6 +655,82 @@ void RangeSlider::setEdgeAsCompleteGesture (bool highEdge, float hz)
         lowAttachment->setValueAsCompleteGesture (getLegalLow (hz, range.high));
 }
 
+void RangeSlider::setRangeToZone (Zone zone)
+{
+    if (zone == Zone::none || lowAttachment == nullptr || highAttachment == nullptr || draggedPart != Part::none)
+        return;
+
+    hideValueEditor (false);    // a value that was being typed is given up
+
+    const auto low = snapLow (zone == Zone::cream ? creamZoneLowHz : airZoneLowHz);
+    const auto high = snapHigh (zone == Zone::cream ? creamZoneHighHz : airZoneHighHz);
+
+    flashZone (zone);           // also when the range is there already: the press was seen
+
+    const auto isAt = [] (float value, float target) { return std::abs (value - target) < 0.5f * stepAt (target * 0.999f); };
+
+    if (isAt (lowHz, low) && isAt (highHz, high))
+        return;
+
+    // One gesture for the two parameters together, so that a host records one move.
+    lowAttachment->beginGesture();
+    highAttachment->beginGesture();
+
+    // The pair is legal at every moment in between: the low edge goes first if the high
+    // edge, where it is now, is far enough above the low edge's new place. If it is not,
+    // the high edge's new place is far enough above the low edge where it is now, and the
+    // high edge goes first. (That holds for any legal pair. An illegal one, which only
+    // a host can have set, is at least legal at the end.)
+    if (highHz >= low * params::minRangeRatio)
+    {
+        lowAttachment->setValueAsPartOfGesture (low);
+        highAttachment->setValueAsPartOfGesture (high);
+    }
+    else
+    {
+        highAttachment->setValueAsPartOfGesture (high);
+        lowAttachment->setValueAsPartOfGesture (low);
+    }
+
+    lowAttachment->endGesture();
+    highAttachment->endGesture();
+}
+
+void RangeSlider::flashZone (Zone zone)
+{
+    // Nobody is watching an editor that is not on screen.
+    if (! isShowing())
+        return;
+
+    flashedZone = zone;
+    flashStart = juce::Time::getMillisecondCounter();
+    startTimerHz (60);
+    repaint();
+}
+
+float RangeSlider::getZoneFlash (Zone zone) const noexcept
+{
+    if (zone != flashedZone || zone == Zone::none)
+        return 0.0f;
+
+    const auto elapsed = static_cast<float> (juce::Time::getMillisecondCounter() - flashStart);
+    const auto remaining = 1.0f - juce::jlimit (0.0f, 1.0f, elapsed / static_cast<float> (flashMilliseconds));
+
+    return remaining * remaining;   // at its brightest at once, then fading out ever more slowly
+}
+
+void RangeSlider::timerCallback()
+{
+    // The timer runs only for the moment the flash takes, and only while the window is on screen.
+    if (! isShowing() || juce::Time::getMillisecondCounter() - flashStart >= static_cast<juce::uint32> (flashMilliseconds))
+    {
+        stopTimer();
+        flashedZone = Zone::none;
+    }
+
+    repaint();
+}
+
 //==============================================================================
 void RangeSlider::showValueEditor (bool highEdge)
 {
@@ -674,11 +853,11 @@ void RangeSlider::resized()
     updateProxies();
     placeValueEditor();
 
-    if (creamProxy != nullptr)
-        creamProxy->setBounds (getCreamZoneArea().getSmallestIntegerContainer());
+    if (creamButton != nullptr)
+        creamButton->setBounds (getCreamZoneArea());
 
-    if (airProxy != nullptr)
-        airProxy->setBounds (getAirZoneArea().getSmallestIntegerContainer());
+    if (airButton != nullptr)
+        airButton->setBounds (getAirLabelArea());
 }
 
 void RangeSlider::lookAndFeelChanged()
@@ -690,6 +869,14 @@ void RangeSlider::lookAndFeelChanged()
 std::unique_ptr<juce::AccessibilityHandler> RangeSlider::createAccessibilityHandler()
 {
     return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::group);
+}
+
+std::unique_ptr<juce::ComponentTraverser> RangeSlider::createKeyboardFocusTraverser()
+{
+    if (auto windowsOwn = juce::Component::createKeyboardFocusTraverser())
+        return std::make_unique<FocusTraverser> (*this, std::move (windowsOwn));
+
+    return nullptr;
 }
 
 //==============================================================================
@@ -890,8 +1077,28 @@ void RangeSlider::paint (juce::Graphics& g)
     skin.drawText (g, TextRole::label, "RANGE", centreX, captionCentreY,
                    juce::Justification::horizontallyCentred, theme.soft);
 
+    // A zone's name, as the buttons in the header: in the ink while the zone is lit, a little
+    // fainter while it is held down. With the keyboard focus it has an outline around it.
+    const auto drawZoneName = [&] (const ZoneButton* button, const char* name, float x, float centreY)
+    {
+        const auto lit = button != nullptr && button->isLit();
+        const auto down = button != nullptr && button->isDown();
+
+        skin.drawText (g, TextRole::tick, name, x, centreY, juce::Justification::horizontallyCentred,
+                       down ? theme.ink.withAlpha (0.8f) : lit ? theme.ink : theme.soft);
+
+        if (button != nullptr && button->showsFocus())
+        {
+            const auto width = skin.getTextWidth (TextRole::tick, name) + 2.0f * focusRingRoomX;
+
+            g.setColour (theme.ink.withAlpha (0.45f));
+            g.drawRoundedRectangle (juce::Rectangle<float> (width, focusRingHeight).withCentre ({ x, centreY }),
+                                    focusRingHeight * 0.5f, 1.25f);
+        }
+    };
+
     // The AIR zone: a tint around the track, a little stronger where the low handle usually
-    // starts, and its name over it.
+    // starts, and its name over it. Lit, the tint is stronger; pressed, it flashes.
     {
         const auto zoneLeft = xForProportion (proportionOf (airZoneLowHz));
         const auto zoneRight = xForProportion (proportionOf (airZoneHighHz));
@@ -899,18 +1106,20 @@ void RangeSlider::paint (juce::Graphics& g)
         const auto radius = airBandHeight * 0.5f;
         const juce::Rectangle<float> band (zoneLeft - radius, y - radius, zoneRight - zoneLeft + airBandHeight, airBandHeight);
 
-        g.setColour (skin.getAccent().withAlpha (theme.airZone));
+        const auto lit = airButton != nullptr && airButton->isLit();
+        const auto strength = 1.0f + juce::jmax (lit ? airLitTint : 0.0f, airFlashTint * getZoneFlash (Zone::air));
+
+        g.setColour (skin.getAccent().withAlpha (juce::jmin (1.0f, theme.airZone * strength)));
         g.fillRoundedRectangle (band, radius);
 
         {
             const juce::Graphics::ScopedSaveState state (g);
             g.reduceClipRegion (band.withRight (startRight).getSmallestIntegerContainer());
-            g.setColour (skin.getAccent().withAlpha (theme.airZoneStart - theme.airZone));
+            g.setColour (skin.getAccent().withAlpha (juce::jmin (1.0f, (theme.airZoneStart - theme.airZone) * strength)));
             g.fillRoundedRectangle (band, radius);
         }
 
-        skin.drawText (g, TextRole::tick, airLabel, (zoneLeft + zoneRight) * 0.5f, airLabelCentreY,
-                       juce::Justification::horizontallyCentred, theme.soft);
+        drawZoneName (airButton.get(), airLabel, (zoneLeft + zoneRight) * 0.5f, airLabelCentreY);
     }
 
     // Track, with the enhanced band lit
@@ -941,9 +1150,12 @@ void RangeSlider::paint (juce::Graphics& g)
     }
 
     // The CREAM zone: a bracket under the scale, its ends turned up towards it, with its name
-    // in the middle. Its line lies on whole physical pixels, as the ticks do.
+    // in the middle. Its line lies on whole physical pixels, as the ticks do. Lit, the bracket
+    // is heavier and in the full accent; pressed, the accent washes over it for a moment.
     {
-        const auto thickness = Skin::snapToPixels (g, creamLineWidth);
+        const auto lit = creamButton != nullptr && creamButton->isLit();
+        const auto flash = getZoneFlash (Zone::cream);
+        const auto thickness = Skin::snapToPixels (g, lit ? creamLitLineWidth : creamLineWidth);
         const auto onPixels = [pixelScale, thickness] (float centre)
         {
             return std::round ((centre - thickness * 0.5f) * pixelScale) / pixelScale + thickness * 0.5f;
@@ -964,12 +1176,21 @@ void RangeSlider::paint (juce::Graphics& g)
         bracket.lineTo (zoneRight, lineY);
         bracket.lineTo (zoneRight, hookTop);
 
-        g.setColour (skin.getAccent().withAlpha (theme.creamZone));
+        if (flash > 0.0f)
+        {
+            const auto wash = getCreamZoneArea().toFloat().withLeft (zoneLeft).withRight (zoneRight);
+
+            g.setColour (skin.getAccent().withAlpha (creamFlashWash * flash));
+            g.fillRoundedRectangle (wash, creamCornerRadius + 2.0f);
+        }
+
+        const auto strength = juce::jmax (lit ? 1.0f : 0.0f, flash);
+
+        g.setColour (skin.getAccent().withAlpha (theme.creamZone + (1.0f - theme.creamZone) * strength));
         g.strokePath (bracket.createPathWithRoundedCorners (creamCornerRadius),
                       juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        skin.drawText (g, TextRole::tick, creamLabel, middle, creamCentreY,
-                       juce::Justification::horizontallyCentred, theme.soft);
+        drawZoneName (creamButton.get(), creamLabel, middle, creamCentreY);
     }
 
     // Handles. The one a value is being typed for stands out, as under the pointer.

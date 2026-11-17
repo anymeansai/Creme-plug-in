@@ -22,17 +22,24 @@ namespace creme::ui
         new instance starts): a bracket under the scale, with its name in the middle;
       - AIR, 10 to 20 kHz, for air only: a tint around the track with its name over it, its
         first part (10 to 12 kHz, where the low handle usually starts for air) a little stronger.
-    They are only drawn: they take no clicks, drags or wheel movements of their own and never
-    move a handle. While the pointer rests on one, away from the handles, its tooltip says
-    what it is, and screen readers find each as a piece of text inside the control.
+    A click on a zone sets the range to it, as one gesture on the two parameters: for CREAM
+    on its bracket or its name, for AIR on its name only, with a little room around it. The
+    tint is on the track, and the track stays the handles': a press there moves a handle or
+    the bar as it always did, and so does the wheel, also over AIR's name. Under the pointer
+    a zone lights up and the pointer becomes a hand; clicked, it flashes for a moment. Each
+    zone has a tooltip, is a button to a screen reader (after the two edges), and takes the
+    keyboard focus, where Return or Space presses it. (The edges do not take the focus.)
+    Only Tab gives a zone the focus. A click on a zone leaves the focus where it was, so
+    that Space still reaches the host afterwards, and a click on the rest of the slider
+    does with it what it did before there were zones to press.
 
     Every change goes through a juce::ParameterAttachment with a begin/end gesture,
     so host automation and undo behave. The control always draws a legal range, even
     if the host automates the two parameters into an illegal pair.
 */
 class RangeSlider final : public juce::Component,
-                          public juce::TooltipClient,
-                          private juce::TextEditor::Listener
+                          private juce::TextEditor::Listener,
+                          private juce::Timer
 {
 public:
     RangeSlider (Skin&, juce::AudioProcessorValueTreeState&);
@@ -58,12 +65,13 @@ public:
     /** Closes that field. What was typed is applied if asked for, and otherwise forgotten. */
     void hideValueEditor (bool applyTypedValue);
 
-    /** The tooltip of the zone the pointer rests on, if it is not on a handle; otherwise nothing. */
-    juce::String getTooltip() override;
-
     /** What the zones' tooltips say. */
     static juce::String getCreamZoneTooltip();
     static juce::String getAirZoneTooltip();
+
+    /** The component ids of the two zones' buttons, which are children of the slider. */
+    static constexpr const char* creamZoneId = "range-cream";
+    static constexpr const char* airZoneId = "range-air";
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -78,6 +86,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+    std::unique_ptr<juce::ComponentTraverser> createKeyboardFocusTraverser() override;
 
 private:
     enum class Part { none, low, high, bar };
@@ -85,7 +94,8 @@ private:
 
     class EdgeProxy;
     friend class EdgeProxy;
-    class ZoneProxy;
+    class ZoneButton;
+    class FocusTraverser;
     class ValueEditor;
 
     struct Range { float low, high; };
@@ -105,9 +115,8 @@ private:
     Part getNearestHandle (float x) const noexcept;
     ReadoutSpan getReadoutSpan() const;
     Part getReadoutHalfAt (juce::Point<float>) const;
-    juce::Rectangle<float> getCreamZoneArea() const noexcept;
-    juce::Rectangle<float> getAirZoneArea() const noexcept;
-    Zone getZoneAt (juce::Point<float>) const noexcept;
+    juce::Rectangle<int> getCreamZoneArea() const noexcept;
+    juce::Rectangle<int> getAirLabelArea() const noexcept;
 
     // Legal values
     float snapLow (float hz) const noexcept;
@@ -120,7 +129,13 @@ private:
     void endGesture();
     void moveDraggedPartTo (float proportion);
     void setEdgeAsCompleteGesture (bool highEdge, float hz);
+    void setRangeToZone (Zone);
     float getEdge (bool highEdge) const noexcept;
+
+    // The moment of light a zone gets when it is pressed
+    void flashZone (Zone);
+    float getZoneFlash (Zone) const noexcept;
+    void timerCallback() override;
 
     void parameterChanged();
     void setHoveredPart (Part);
@@ -151,7 +166,9 @@ private:
     juce::Time lastWheelTime;               // of the last wheel movement that was for an edge
 
     std::unique_ptr<EdgeProxy> lowProxy, highProxy;
-    std::unique_ptr<ZoneProxy> creamProxy, airProxy;
+    std::unique_ptr<ZoneButton> creamButton, airButton;
+    Zone flashedZone = Zone::none;              // the zone that was pressed a moment ago,
+    juce::uint32 flashStart = 0;                // and when
     std::unique_ptr<ValueEditor> valueEditor;   // there only while a value is being typed
     bool valueTyped = false;                    // whether its text has been touched
 
