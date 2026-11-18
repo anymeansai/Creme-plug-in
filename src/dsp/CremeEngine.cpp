@@ -117,26 +117,35 @@
 //              reads some of the bump. What is added raises the band's power by 1 + 2 v g re(a) + v^2 g^2 |a|^2
 //              when a fraction v of it is kept (a: what the lift adds, the mean over bandPoints frequencies
 //              around the centre; g: the mix and what the crush leaves of the power added lately, so the ceiling
-//              is on what is heard); v is the largest that leaves the band at most ceilingDb over the balance
-//   hiss       a hard "s" or a spitty transient: the quick level over the band's own usual level by more than a
-//              band an octave away is over its own (a drum hit lifts them all), not when far under the balance
-//              (a breath)
+//              is on what is heard); v is the largest that leaves the band at most ceilingDb over the balance.
+//              A level that is new (a moment) may go momentMarginDb further over it for momentShort, none of it
+//              from momentLong on: a hit's spike is the crush's business. When the moment is over, what is left
+//              of it is judged on its own (the mean restarts from the quick level if that is lower)
+//   hiss       a hard "s" or a spitty transient: the band's level since it last changed over its own usual level
+//              by more than a band an octave away is over its own (a drum hit lifts them all), not when far under
+//              the balance (a breath; read on that level, not the quick one, which wanders on a steady noise)
 //   ring       a resonance: the band (100 ms, as it sounds now) over the bands two places either side, and narrow:
 //              those two stand no more than a little over the bands three places either side (a peak wider than
-//              a band or two is a region, and the ceiling's business)
+//              a band or two is a region, and the ceiling's business), and a peak of its own: what its third
+//              octave holds by itself not under what either band next to it holds (half of a peak between two
+//              bands counts; a band beside a peak, which reads some of it, does not)
 //   presence   2 to 6.4 kHz standing out over the line from the octave below (or the body) to the octave above,
 //              near the balance: that band's ceiling is presenceDropDb lower
 //
 // all fading in from levelFloor (nothing to judge near silence). W follows quickly up (1 ms) and down in 60 ms;
 // kept[k] = 1 - depth W[k]. `shared`, one plain gain on everything added, is the largest kept[k] among the bands
 // of the range (those the lift adds at least sharedFraction of its most to): what EVERY band wants withheld, and
-// no more, so one band under the ceiling keeps it at 1. Everything else is the bank's: a product of dips,
+// no more, so one band under the ceiling keeps it at 1; and, for the moment a hard "s" lasts, the part of it on
+// bands whose own cut cannot take it (hissShared: below the range, where what is added is a quarter turn ahead of
+// the dry signal), letting go in hissSharedRelease. Everything else is the bank's: a product of dips,
 // prod (1 - cut[k] held[k]), each minimum phase and never over 1. The cuts are solved once per control period
 // (solveCuts: one Gauss-Seidel sweep from the last period's): band by band, the cut that brings the band's output,
 // with the other bands' cuts as they are, to what the plain gain kept[k] would give there; at most smoothMost,
 // and never so deep that the output could fall below the dry signal next to the band (deepestCutFor: around the
-// low edge of the range what is added is out of phase with the dry signal, and a deep dip would do that). A band
-// that is to keep everything gets a cut only if its neighbours' cuts would leave it more than the plain lift.
+// low edge of the range what is added is out of phase with the dry signal, and a deep dip would do that), or no
+// more than dryFloorBeside (0.4 dB) under it beside a band held to the curve or inside the range. A band that is to
+// keep everything gets a cut only if its neighbours' cuts would leave it more than the plain lift, and a small
+// boost (a negative cut, at most boostMost) if they leave it less: never more than the plain lift.
 // Each cut moves towards its solution in cutTime. The product is realised in parallel as its partial fractions
 // (every band's poles are its own filter's): a weight on each band's held output and one on its low-pass
 // output, interpolated per sample.
@@ -266,12 +275,19 @@ namespace
                                                   //   where a pink input of -75 dBFS sits
     constexpr double dbPerNeper      = 4.3429448190325175;  // 10 / ln 10: levels are powers
     constexpr double dryFloor        = 1.0;       // no cut of the bank's may take the output under the dry signal
-                                                  //   next to its band (see deepestCutFor); as a gain
+                                                  //   next to its band (see deepestCutFor); as a gain ...
+    constexpr double dryFloorBeside  = 0.955;     //   ... but for this (0.4 dB under) beside a band that is held to
+                                                  //   the curve or stands inside the range (see floorFor)
+    constexpr double insideLow       = 0.6;       // a band the lift adds this much of its most to (power) or less is
+    constexpr double insideHigh      = 0.9;       //   below the range; this much or more: inside it
 
     // Smooth's law. Levels are referred to the input and to a pink spectrum, as above, and are in dB.
     constexpr double ceilingDb       = 0.75;      // the pink ceiling: what is added may take a band this far over
                                                   //   the pink balance and no further (it lands within +1.5 dB)
     constexpr double ceilingTime     = 0.300;     // judged on the band and the body over this long (the meter's) ...
+    constexpr double momentMarginDb  = 7.5;      // a band's level that is new (see ceilingSnapDb) may go this much further
+    constexpr double momentShort     = 0.030;    //   over the ceiling for this long (s): a moment this short is a hit, whose
+    constexpr double momentLong      = 0.050;    //   spike the crush keeps the lift off already; none of it from here on
     constexpr double ceilingSnapDb   = 6.0;       //   ... but a band whose quick level is this far from that level has
                                                   //   a new level: the average starts again from the quick level
     constexpr double unmixAmount     = 0.75;      // the ceiling's band levels are sharpened this far towards what the
@@ -291,6 +307,9 @@ namespace
     constexpr double ringHighDb      = 2.25;      //   side, from here, all of it here ...
     constexpr double ringGateLowDb   = -36.0;     //   ... once it is within this much of the balance ...
     constexpr double ringGateHighDb  = -24.0;     //   ... and fully from here
+    constexpr double ringPeakLowDb   = -1.0;     // ... and a peak of its own (or half of one between two bands): what the
+    constexpr double ringPeakHighDb  = 0.0;      //   band's third octave holds by itself against what either band next to
+                                                  //   it holds, from here (none of the rule), all of it from here (dB)
     constexpr int    narrowReach     = 3;         //   ... and narrow: of what it stands over the bands this many places
     constexpr double narrowLow       = 0.20;      //   either side by, the bands two places either side have less than
     constexpr double narrowHigh      = 0.30;      //   this part (all of the rule), not more than this (none of it) ...
@@ -302,6 +321,9 @@ namespace
     constexpr double hissAloneHighDb = 8.0;       //   all of it here ...
     constexpr double hissGateLowDb   = 18.0;      //   ... unless it is this far under the balance (counts less) ...
     constexpr double hissGateHighDb  = 26.0;      //   ... or this far (not at all: a breath)
+    constexpr double hissReachLow    = 0.55;      // a hissing band whose own cut can take this much of what is added
+    constexpr double hissReachHigh   = 0.85;      //   on it or less leaves it to the plain gain; this much or more: none of it
+    constexpr double hissSharedRelease = 0.040;   //   ... which lets go in this (s)
     constexpr double presenceTopHz   = 6400.0;    // presence: bands centred from 2 kHz up to here, over the line
     constexpr double presenceLowDb   = 1.5;       //   from the octave below (or the body) to the octave above,
     constexpr double presenceHighDb  = 4.5;       //   from here, all of it here ...
@@ -314,6 +336,7 @@ namespace
                                                   //   it adds most to (as power) are the range: what EVERY one of them
                                                   //   wants withheld is one plain gain on all that is added
     constexpr double smoothMost      = 0.98;      // a band's cut takes at most this much of what is added on its centre
+    constexpr double boostMost       = 0.5;      // ... and gives back at most this much (to restore the plain lift)
     constexpr double cutTime         = 0.003;     // a band's cut moves towards what is solved for it with this (s)
     constexpr int    bandPoints      = 3;         // a band is solved on this many frequencies: its centre and
     constexpr double pointSpread     = 1.0 / 9.0; //   this far (octaves) either side of it
@@ -801,7 +824,7 @@ namespace
 
             (|q|^2 D - I^2) v^2 + 2 (I^2 + R D) v - (I^2 - G D) = 0
     */
-    double deepestCutFor (double real, double imaginary) noexcept
+    double deepestCutFor (double real, double imaginary, double floor = dryFloor) noexcept
     {
         const auto size2 = real * real + imaginary * imaginary;
 
@@ -809,8 +832,8 @@ namespace
             return 0.0;
 
         const auto i2 = imaginary * imaginary;
-        const auto d = (1.0 + real) * (1.0 + real) + i2 - dryFloor * dryFloor;
-        const auto rest = i2 - (1.0 - dryFloor * dryFloor) * d;
+        const auto d = (1.0 + real) * (1.0 + real) + i2 - floor * floor;
+        const auto rest = i2 - (1.0 - floor * floor) * d;
 
         if (d <= 0.0)
             return 0.0;         // under the floor before any cut
@@ -1176,7 +1199,8 @@ private:
 
         for (int b = 0; b < numBands; ++b)
         {
-            bandLevel[b] = withheld[b] = 0.0;
+            bandLevel[b] = withheld[b] = curve[b] = 0.0;
+            floorFor[b] = dryFloor;
             bandWeight[b] = bandWeightTarget[b] = bandWeightStep[b] = 0.0f;
             bandLowWeight[b] = bandLowWeightTarget[b] = bandLowWeightStep[b] = 0.0f;
             cut[b] = 0.0;
@@ -1190,6 +1214,7 @@ private:
 
         balanceLevel = balanceSlow = balance = bodyPower = 0.0;
         heldBackDb = 0.0;
+        hissShared = 0.0;
         bodyLevel = body = 0.0;
         plainGain = plainGainTarget = 1.0f;
         plainGainStep = 0.0f;
@@ -1602,9 +1627,11 @@ private:
 
         ceilingCoef = 1.0 - std::exp (-ticksEvery / (ceilingTime * sampleRate));
         ceilingTicks = std::max (1, static_cast<int> (std::lround (ceilingTime * sampleRate / ticksEvery)));
+        momentTicks = std::max (2, static_cast<int> (std::lround (momentLong * sampleRate / ticksEvery)));
         middleCoef = 1.0 - std::exp (-ticksEvery / (middleTime * sampleRate));
         smoothAttackCoef = 1.0 - std::exp (-ticksEvery / (smoothAttack * sampleRate));
         smoothReleaseCoef = 1.0 - std::exp (-ticksEvery / (smoothRelease * sampleRate));
+        hissSharedReleaseCoef = 1.0 - std::exp (-ticksEvery / (hissSharedRelease * sampleRate));
         heldBackCoef = 1.0 - std::exp (-ticksEvery / (heldBackTime * sampleRate));
         cutCoef = 1.0 - std::exp (-ticksEvery / (cutTime * sampleRate));
 
@@ -2021,6 +2048,11 @@ private:
             {
                 ceilingCount[b] = std::min (ceilingCount[b] + 1, ceilingTicks);
                 ceilingLevel[b] += (quick[b] - ceilingLevel[b]) / ceilingCount[b];
+
+                // A moment is over (see momentLong): what is left of it is judged on its own, not on the mean
+                // that holds its spike.
+                if (ceilingCount[b] == momentTicks && quick[b] < ceilingLevel[b])
+                    ceilingLevel[b] = quick[b];
             }
 
             // decayed below -300 dB: cleared, like the rest of the state, rather than left to turn into denormals
@@ -2071,7 +2103,11 @@ private:
         if (depth > 0.0 || smoothDepth.target > 0.0)
             smoothLaw (quickDb);
         else
+        {
             std::fill (std::begin (withheld), std::end (withheld), 0.0);
+            std::fill (std::begin (curve), std::end (curve), 0.0);
+            hissShared = 0.0;
+        }
 
         double kept[numBands], keptPower[numBands];
         auto shared = 1.0;
@@ -2081,8 +2117,10 @@ private:
         {
             kept[b] = 1.0 - depth * withheld[b];
             keptPower[b] = 1.0;
-            holding = holding || kept[b] < 1.0 || cut[b] > 0.0;
+            holding = holding || kept[b] < 1.0 || ! same (cut[b], 0.0);
         }
+
+        holding = holding || hissShared > 0.0;
 
         if (depth > 0.0 && holding)
         {
@@ -2098,7 +2136,16 @@ private:
                 if (bandOn[b] && pointPower[b] >= sharedFraction * reach)
                     most = std::max (most, kept[b]);
 
-            shared = most < 0.0 ? 1.0 : juce::jlimit (1.0e-3, 1.0, most);
+            // How far a band's cut may take the output under the dry signal beside it: not at all below the range
+            // (there the lift adds next to no level, only phase) unless the band is held to the curve; dryFloorBeside
+            // inside the range, and for a band that is over the curve.
+            for (int b = 0; b < numBands; ++b)
+                floorFor[b] = dryFloor - (dryFloor - dryFloorBeside)
+                                         * std::max (curve[b], reach > 0.0 ? knee (pointPower[b] / reach, insideLow, insideHigh) : 0.0);
+
+            // ... and, for a hard "s" on bands whose own cut cannot take it (below the range, where what is added
+            // is a quarter turn ahead of the dry signal), what the law leaves to it (hissShared)
+            shared = juce::jlimit (1.0e-3, 1.0, std::min (most < 0.0 ? 1.0 : most, 1.0 - depth * hissShared));
             solveCuts (kept, shared, mix.b * std::sqrt (crushPowerGain()), keptPower);
         }
         else
@@ -2114,13 +2161,13 @@ private:
         {
             auto held = 0.0, low = 0.0;
 
-            if (cut[b] > 0.0)
+            if (! same (cut[b], 0.0))
             {
                 auto real = cut[b] * residueRe[b], imaginary = cut[b] * residueIm[b];
 
                 for (int other = 1; other < numBands; ++other)
                 {
-                    if (other == b || ! (cut[other] > 0.0))
+                    if (other == b || same (cut[other], 0.0))
                         continue;
 
                     const auto fr = 1.0 - cut[other] * poleHeldRe[b][other], fi = -cut[other] * poleHeldIm[b][other];
@@ -2211,7 +2258,7 @@ private:
 
             for (int other = 1; other < numBands; ++other)
             {
-                if (other == b || ! (cut[other] > 0.0))
+                if (other == b || same (cut[other], 0.0))
                     continue;
 
                 for (int m = 0; m < bandPoints; ++m)
@@ -2240,7 +2287,7 @@ private:
                     sumX += er * dr + ei * di;
                     sumD += dr * dr + di * di;
                     sumE += er * er + ei * ei;
-                    most = std::min (most, deepestCutFor (pr, pim));
+                    most = std::min (most, deepestCutFor (pr, pim, floorFor[b]));
 
                     const auto tr = 1.0 + relative * ar, ti = relative * ai;
                     aim += tr * tr + ti * ti;
@@ -2253,14 +2300,14 @@ private:
                 {
                     const auto discriminant = sumX * sumX - sumD * (sumE - aim);
                     c = discriminant > 0.0 ? (sumX - std::sqrt (discriminant)) / sumD : sumX / sumD;
-                    c = juce::jlimit (0.0, most, c);
+                    c = juce::jlimit (-boostMost, most, c);
                 }
 
                 // The cut moves towards that smoothly (the limit steps when a neighbour's cut moves), and stays
                 // within the limit as it is now.
                 c = std::min (most, cut[b] + cutCoef * (c - cut[b]));
 
-                if (c < 1.0e-6)
+                if (std::abs (c) < 1.0e-6)
                     c = 0.0;
             }
 
@@ -2287,14 +2334,26 @@ private:
         const auto balanceDb = db (balance);
         const auto guard = knee (balanceDb - db (0.0), 0.0, guardDb);    // nothing to judge against near silence
         const auto drive = mix.b * std::sqrt (crushPowerGain());         // the mix and the crush: as heard
-        double middleDb[numBands];
+        double middleDb[numBands], settledLevelDb[numBands], ownDb[numBands];
+        auto hissMost = 0.0, hissPower = 0.0, hissLeft = 0.0;
 
         for (int b = 0; b < numBands; ++b)
+        {
             middleDb[b] = bandOn[b] ? db (middleLevel[b]) : 0.0;
+            settledLevelDb[b] = bandOn[b] ? db (ceilingLevel[b]) : 0.0;
+
+            // what the band's own third octave holds (the bands overlap: see the ceiling's sharpening)
+            auto held = 0.0;
+
+            for (int other = 0; other < numBands; ++other)
+                held += unmix[b][other] * ceilingLevel[other];
+
+            ownDb[b] = bandOn[b] ? db (juce::jlimit (unmixLeast * ceilingLevel[b], unmixMost * ceilingLevel[b], held)) : 0.0;
+        }
 
         for (int b = 1; b < numBands; ++b)
         {
-            auto wanted = 0.0;
+            auto wanted = 0.0, overCurve = 0.0;
 
             if (bandOn[b] && bandPink[b] > 0.0)
             {
@@ -2325,16 +2384,40 @@ private:
 
                 const auto level = juce::jlimit (unmixLeast * ceilingLevel[b], unmixMost * ceilingLevel[b],
                                                  ceilingLevel[b] + unmixAmount * (own3 - ceilingLevel[b]));
-                wanted = withheldFor (db (level), ceilingDb);
+                const auto moment = momentMarginDb * (1.0 - knee (ceilingCount[b] * ticksEvery / sampleRate, momentShort, momentLong));
+                wanted = withheldFor (db (level), ceilingDb + moment);
+                auto curveWanted = wanted;
 
                 // A hard "s" or a spitty transient: the band's quick level far over its own usual level, and
                 // further over it than a band an octave away is over its own (a drum hit lifts them all).
-                const auto rise = [&] (int other) { return other >= 1 && other < numBands && bandOn[other] ? quickDb[other] - own[other] : 1.0e9; };
-                const auto onset = quickDb[b] - own[b];
+                // Both are read on the band's level since it last changed (the ceiling's): the quick level of a
+                // steady noise (a breath) wanders by a few dB from one moment to the next, and one band's wandering
+                // against another's is not an "s".
+                const auto rise = [&] (int other) { return other >= 1 && other < numBands && bandOn[other] ? settledLevelDb[other] - own[other] : 1.0e9; };
+                const auto onset = settledLevelDb[b] - own[b];
                 const auto aside = std::min (rise (b - hissReach), rise (b + hissReach));
-                wanted = std::max (wanted, knee (onset, hissLowDb, hissHighDb)
-                                               * knee (onset - (aside < 1.0e8 ? aside : onset), hissAloneLowDb, hissAloneHighDb)
-                                               * (1.0 - knee (balanceDb - quickDb[b], hissGateLowDb, hissGateHighDb)));
+                const auto hiss = knee (onset, hissLowDb, hissHighDb)
+                                  * knee (onset - (aside < 1.0e8 ? aside : onset), hissAloneLowDb, hissAloneHighDb)
+                                  * (1.0 - knee (balanceDb - settledLevelDb[b], hissGateLowDb, hissGateHighDb));
+                wanted = std::max (wanted, hiss);
+
+                if (hiss > 0.0)
+                {
+                    // Where the band's own cut cannot take it (deepestCutFor on what is added there: below the
+                    // range it is a quarter turn ahead of the dry signal, and a dip would take the output under the
+                    // dry signal beside the band), the plain gain does: a hard "s" is broadband and over in a
+                    // moment. Weighed by the power each hissing band adds now: an "s" inside the range, whose
+                    // skirt reaches a band below it, is the bands' own business.
+                    auto reach = 1.0;
+
+                    for (int m = 0; m < bandPoints; ++m)
+                        reach = std::min (reach, deepestCutFor (g * addedRe[b][m], g * addedIm[b][m]));
+
+                    const auto power = hiss * ceilingLevel[b] * bandLift[b];
+                    hissMost = std::max (hissMost, guard * hiss);
+                    hissPower += power;
+                    hissLeft += power * (1.0 - knee (reach, hissReachLow, hissReachHigh));
+                }
 
                 if (b < numBands - 1)
                 {
@@ -2352,7 +2435,9 @@ private:
                     const auto beyond = bandOn[farAbove] ? 0.5 * (middleDb[farBelow] + middleDb[farAbove])
                                                          : (bandOn[above] ? 0.5 * (middleDb[farBelow] + middleDb[above]) : middleDb[farBelow]);
                     const auto spread = (envelope - beyond) / std::max (hereDb - beyond, narrowLeastDb);
+                    const auto nextTo = bandOn[b + 1] ? std::max (ownDb[b - 1], ownDb[b + 1]) : ownDb[b - 1];
                     wanted = std::max (wanted, knee (hereDb - envelope, ringLowDb, ringHighDb)
+                                                   * knee (ownDb[b] - nextTo, ringPeakLowDb, ringPeakHighDb)
                                                    * knee (hereDb - balanceDb, ringGateLowDb, ringGateHighDb)
                                                    * (1.0 - knee (spread, narrowLow, narrowHigh)));
 
@@ -2369,18 +2454,32 @@ private:
                                              * knee (hereDb - balanceDb, presenceGateLowDb, presenceGateHighDb);
 
                         if (forward > 0.0)
-                            wanted = std::max (wanted, withheldFor (db (level), ceilingDb - presenceDropDb * forward));
+                        {
+                            curveWanted = std::max (curveWanted, withheldFor (db (level), ceilingDb + moment - presenceDropDb * forward));
+                            wanted = std::max (wanted, curveWanted);
+                        }
                     }
                 }
 
                 wanted *= guard;
+                overCurve = guard * curveWanted;
             }
 
             withheld[b] += (wanted > withheld[b] ? smoothAttackCoef : smoothReleaseCoef) * (wanted - withheld[b]);
+            curve[b] += (overCurve > curve[b] ? smoothAttackCoef : smoothReleaseCoef) * (overCurve - curve[b]);
+
+            if (curve[b] < 1.0e-7 && same (overCurve, 0.0))
+                curve[b] = 0.0;
 
             if (withheld[b] < 1.0e-7 && same (wanted, 0.0))
                 withheld[b] = 0.0;
         }
+
+        const auto hissWanted = hissPower > 1.0e-30 ? hissMost * hissLeft / hissPower : 0.0;
+        hissShared += (hissWanted > hissShared ? smoothAttackCoef : hissSharedReleaseCoef) * (hissWanted - hissShared);
+
+        if (hissShared < 1.0e-7 && same (hissWanted, 0.0))
+            hissShared = 0.0;
     }
 
     /** Processes up to ticksEvery samples, all within one control period. */
@@ -3293,7 +3392,7 @@ private:
     double bandDamping[numBands] = {}, poleRe[numBands] = {}, poleIm[numBands] = {}, residueRe[numBands] = {}, residueIm[numBands] = {};
     double poleHeldRe[numBands][numBands] = {}, poleHeldIm[numBands][numBands] = {};
     double unmixBase[numBands][numBands] = {};
-    int ceilingTicks = 1;
+    int ceilingTicks = 1, momentTicks = 2;
     double bodyReference = 1.0;
     double bandLevelCoef = 0.0, bodyReleaseCoef = 0.0;
 
@@ -3311,6 +3410,7 @@ private:
     // pink spectrum leaves in it without the lift) ...
     double bandCentre[numBands] = {}, bandPink[numBands] = {};
     double ceilingCoef = 0.0, middleCoef = 0.0, smoothAttackCoef = 0.0, smoothReleaseCoef = 0.0, heldBackCoef = 0.0, cutCoef = 0.0;
+    double hissSharedReleaseCoef = 0.0;
 
     // ... what depends on the lift (the in-phase part of what is added, as bandLift has its power, and
     // the most a band may withhold) ...
@@ -3322,6 +3422,9 @@ private:
     int ceilingCount[numBands] = {};            // control periods in ceilingLevel's mean
     double cut[numBands] = {};                  // the bank's cuts (see solveCuts)
     double balanceLevel = 0.0, balanceSlow = 0.0, balance = 0.0, heldBackDb = 0.0;
+    double hissShared = 0.0;                    // what the plain gain withholds for a hard "s" below the range
+    double curve[numBands] = {};                // the part of each band's lift the ceiling alone wants withheld
+    double floorFor[numBands] = {};             // how far each band's cut may take the output under the dry signal
 
     // The bank's quick levels and every band's own usual level: what depends on the sample rate only ...
     double quickCoef[numBands] = {};

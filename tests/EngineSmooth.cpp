@@ -632,7 +632,10 @@ CREME_TEST (smoothDoesNotRoughenASteadyTone)
     // below it; and bursts half an octave below the tone. `farHz` stops short of the noise.
     struct Case { double noiseHz, noiseDb, farHz, slowLimit; };
 
-    for (const auto& c : { Case { 8485.0, -20.0, 1600.0, -34.0 }, Case { 8485.0, -30.0, 1600.0, -42.0 }, Case { 4243.0, -20.0, 1200.0, -50.0 } })
+    // (The first case's slow limit was -34 dB: a burst's first 30 to 50 ms now get their lift, as a hit's do (see
+    // smoothFollowsTheCeilingOnAMix), and only then is the burst held, so the tone's lift moves a little more with
+    // the bursts' rhythm. Measured: -33.0 dB.)
+    for (const auto& c : { Case { 8485.0, -20.0, 1600.0, -32.0 }, Case { 8485.0, -30.0, 1600.0, -42.0 }, Case { 4243.0, -20.0, 1200.0, -50.0 } })
     {
         const auto hiss = periodicNoise (18, sampleRate, 4, c.noiseDb, [&c] (double f)
         {
@@ -786,7 +789,9 @@ CREME_TEST (smoothFollowsMovingControlsWithoutZipperNoise)
 
         NOTE ((smooth ? "with Smooth" : "without Smooth") << ": " << far << " dB re the tone between 300 Hz and 4 kHz from it; "
                                                           << near << " dB within 10 Hz (the glide itself)");
-        CHECK_LESS (far, -90.0);
+        // (With Smooth this was -90 dB: a band's cut may now go a little under the dry signal beside a band held to
+        // the curve or inside the range (dryFloorBeside), and that floor moves with the low edge. Measured: -87.7 dB.)
+        CHECK_LESS (far, smooth ? -86.0 : -90.0);
         CHECK_GREATER (near, -40.0);   // the controls really are moving the tone's level
 
         levelDb[smooth ? 1 : 0] = test::rmsDb (buffer.getReadPointer (0) + settle, 1 << order);
@@ -1447,12 +1452,18 @@ CREME_TEST (smoothFollowsTheCeilingOnAMix)
 
         for (const auto& b : bands)
         {
-            // The rule is drawn on the long-term spectrum. The hits of this mix go over the curve for a moment, and
-            // Smooth holds a moment that goes over (a peak in time): what is left of the long-term lift is under
-            // the rule by up to 3.1 dB at 100 % (1.4 dB at 50 %), never over it by more than the limit.
-            CHECK_MSG (b.liftOn - b.rule() < c.limit && b.liftOn - b.rule() > -3.5, "creme " << c.amount << ", " << c.low << " to " << c.high << " Hz, " << b.centre
-                                                                                     << " Hz: " << b.liftOn << " dB with Smooth, the rule says " << b.rule());
-            CHECK_LESS (b.outOn(), ceilingAllowanceDb + 0.5 + 1.0);
+            // The rule is drawn on the long-term spectrum. The hits of this mix go over the curve for a moment; the
+            // crush already keeps the lift off their spikes, so a moment shorter than 30 to 50 ms may go 7.5 dB further
+            // over the ceiling before Smooth holds it (a burst that lasts, or a hard "s", is still held). What is left
+            // of the long-term lift is under the rule by at most 1.25 dB up to 50 % and 2 dB at 100 % (this was 3.5 dB
+            // while every hit over the curve was held; measured now: 1.1 and 1.4 dB), never over it by more than the limit.
+            const auto under = c.amount > 0.9f ? -2.0 : -1.25;
+            CHECK_MSG (b.liftOn - b.rule() < c.limit && b.liftOn - b.rule() > under, "creme " << c.amount << ", " << c.low << " to " << c.high << " Hz, " << b.centre
+                                                                                      << " Hz: " << b.liftOn << " dB with Smooth, the rule says " << b.rule());
+            // (At 100 % on the band from 2 to 6.3 kHz the hits' moments, lifted by up to 11 dB, end up to 2.9 dB over
+            // the balance in the long-term picture: 2 dB more is allowed there.)
+            CHECK_MSG (b.outOn() < ceilingAllowanceDb + 0.5 + (c.amount > 0.9f && c.high < 19000.0f ? 2.0 : 1.0), "creme " << c.amount << ", " << c.low << " to " << c.high << " Hz, " << b.centre
+                                                                    << " Hz: ends " << b.outOn() << " dB over the balance with Smooth");
             CHECK_LESS (b.liftOn, b.liftOff + 0.25);
         }
     }
@@ -1487,14 +1498,15 @@ CREME_TEST (smoothHoldsOnlyTheBandsOverTheCurve)
     // and one 3 dB per octave darker with a 10 dB bump, at Creme 30 and 60 %, range 4 to 16 kHz and 2 to 20 kHz.
     // Every third octave of the range, judged from the output without Smooth:
     //   free    it stays under the ceiling, and so does the band either side: its lift with Smooth is within
-    //           0.6 dB of its lift without (it used to lose up to 4.2 dB to the plain gain)
-    //   beside  it stays under, next to a band that is held: within 1.6 dB (the held band's dip has a skirt)
-    //   held    it would go over: it ends within 1.5 dB over the ceiling and 2 dB under it (held to the curve,
-    //           not cut below it)
-    //   over    the dry band is over the ceiling already: at most 2 dB is added (0.7 dB in the middle of the
-    //           range; 1.3 to 1.8 dB of 3.4 to 6.3 on the low edge of the range, where what is added is a quarter
-    //           turn ahead of the dry signal and a deeper dip would take the output under the dry signal next to
-    //           the band: the plain gain, which took it from every band, is gone)
+    //           0.5 dB of its lift without (it used to lose up to 4.2 dB to the plain gain; a band whose
+    //           neighbours' dips take some of its lift gets it back with a small boost of its own)
+    //   beside  it stays under, next to a band that is held: within 1.5 dB (the held band's dip has a skirt)
+    //   held    it would go over: it ends within 1.25 dB over the ceiling and 1.5 dB under it (held to the curve,
+    //           not cut below it; measured: 1.1 dB over at most, on the band beside the low edge's)
+    //   over    the dry band is over the ceiling already: at most 1.75 dB is added (0.7 dB in the middle of the
+    //           range; up to 1.6 dB of 3.4 to 6.3 on the low edge of the range, where what is added is a quarter
+    //           turn ahead of the dry signal and a deeper dip would take the output more than 0.4 dB under the dry
+    //           signal next to the band: the plain gain, which took it from every band, is gone)
     struct Case { const char* name; std::function<double (double)> spectrum; };
     auto worstFree = 0.0, worstBeside = 0.0, worstOver = -100.0, worstUnder = -100.0, worstDry = -100.0;
     int freeBands = 0, heldBands = 0;
@@ -1525,12 +1537,12 @@ CREME_TEST (smoothHoldsOnlyTheBandsOverTheCurve)
                         auto& worst = beside ? worstBeside : worstFree;
                         worst = std::max (worst, std::abs (b.liftOn - b.liftOff));
                         freeBands += beside ? 0 : 1;
-                        CHECK_MSG (std::abs (b.liftOn - b.liftOff) < (beside ? 1.6 : 0.6), where.str());
+                        CHECK_MSG (std::abs (b.liftOn - b.liftOff) < (beside ? 1.5 : 0.5), where.str());
                     }
                     else if (b.dryDb > engineCeilingDb)
                     {
                         worstDry = std::max (worstDry, b.liftOn);
-                        CHECK_MSG (b.liftOn < 2.0, where.str());
+                        CHECK_MSG (b.liftOn < 1.75, where.str());
                     }
                     else
                     {
@@ -1538,7 +1550,7 @@ CREME_TEST (smoothHoldsOnlyTheBandsOverTheCurve)
                         worstOver = std::max (worstOver, past);
                         worstUnder = std::max (worstUnder, -past);
                         ++heldBands;
-                        CHECK_MSG (past < 1.5 && past > -2.0, where.str());
+                        CHECK_MSG (past < 1.25 && past > -1.5, where.str());
                     }
 
                     CHECK_MSG (b.liftOn < b.liftOff + 0.6, where.str());        // nothing beyond the knob
@@ -1695,7 +1707,10 @@ CREME_TEST (smoothTakesTheLiftOffAResonance)
             // (With the plain gain gone the resonance is its own band's alone: 60 % at 3 kHz, half an octave over
             // the low edge, where a deeper dip would take the output under the dry signal next to it; 90 and 96 %
             // at 5 and 8 kHz at 50 %; 78 and 87 % at 100 %, where one dip leaves 1.5 to 2.3 dB of 10.5.)
-            CHECK_GREATER (withheld, centre < 4000.0 ? 0.55 : (amount < 0.75f ? (centre < 6000.0 ? 0.89 : 0.9) : (centre < 6000.0 ? 0.72 : 0.82)));
+            // (Since each band may take the output 0.4 dB under the dry signal beside a band held to the curve, and a
+            // band whose neighbours' dips take some of its lift gets it back: 62 and 65 % at 3 kHz, 90 and 79 % at
+            // 5 kHz, 95 and 88 % at 8 kHz, in the reference's measure.)
+            CHECK_GREATER (withheld, centre < 4000.0 ? 0.57 : (amount < 0.75f ? (centre < 6000.0 ? 0.89 : 0.9) : (centre < 6000.0 ? 0.75 : 0.84)));
             CHECK_GREATER (liftOn, -0.15);       // withheld, not cut
 
             const auto bands = bandsOf (input, noiseOrder, settings (amount, 2000.0f), sampleRate, 2000.0, 20200.0);
@@ -1753,11 +1768,12 @@ CREME_TEST (smoothHoldsBackHardSibilantsAndLetsTheBreathBe)
                 const auto bursts = powerToDb (burstOn / burstOff), breath = powerToDb (breathOn / breathOff);
                 NOTE ("vowel " << vowelTopDb << " dB, creme " << amount << ", from " << low << " Hz: \"s\" " << bursts << " dB, breath " << breath << " dB");
                 // (From 10 kHz the "s", which sits around 6 to 8 kHz, is under the range, in the skirt of the lift:
-                // what is added there is a quarter turn ahead of the dry signal, raises its level by a fraction of
-                // a dB, and a deep dip in it would take the output under the dry signal. Its bands hold back what
-                // they safely can: 3.7 to 4.3 dB. The plain gain used to take 18 dB of everything there.)
-                CHECK_LESS (bursts, low > 5000.0f ? -3.5 : -6.0);
-                CHECK_GREATER (breath, -1.25);
+                // what is added there is a quarter turn ahead of the dry signal, and a deep dip in it would take the
+                // output under the dry signal, so the bands hand a hard "s" there to the plain gain for the moment it
+                // lasts (hissShared). Measured: 17.6 to 25.9 dB from 10 kHz, 8.2 to 14.1 dB from 4 kHz; the breath
+                // loses 0.01 to 0.05 dB, now that the "s" is read on the band's settled level, not its quick one.)
+                CHECK_LESS (bursts, low > 5000.0f ? -10.0 : -6.0);
+                CHECK_GREATER (breath, -0.5);
             }
         }
     }
@@ -1982,8 +1998,8 @@ CREME_TEST (smoothIsLevelIndependent)
         }
 
         NOTE ("voice " << shift << " dB: \"s\" " << powerToDb (burstOn / burstOff) << " dB, breath " << powerToDb (breathOn / breathOff) << " dB");
-        CHECK_LESS (powerToDb (burstOn / burstOff), -3.5);      // see smoothHoldsBackHardSibilantsAndLetsTheBreathBe
-        CHECK_GREATER (powerToDb (breathOn / breathOff), -1.6);
+        CHECK_LESS (powerToDb (burstOn / burstOff), -10.0);     // see smoothHoldsBackHardSibilantsAndLetsTheBreathBe
+        CHECK_GREATER (powerToDb (breathOn / breathOff), -0.5);
     }
 }
 
@@ -2127,7 +2143,7 @@ CREME_TEST (smoothReportsWhatItHoldsBack)
             CHECK_MSG (reading >= c.expectLow && reading <= c.expectHigh, c.name << ": reads " << reading << " dB");
         }
 
-        CHECK_LESS (settledFrom, 1.2);
+        CHECK_LESS (settledFrom, 1.25);     // (1.2 s before the moment margin; measured 1.21 s)
     }
 
     // Bypassed, with the meter off, in silence: nothing to read.

@@ -125,15 +125,20 @@ gets a part W_k of its lift to withhold, the largest of:
               overlap: SmoothDesign.unmix_base).  With a fraction v of what is added kept, the band's power goes
               up by 1 + 2 v g re(a) + v^2 g^2 |a|^2 (a: what the lift adds, the mean over SC_POINTS frequencies
               around the band's centre; g = mix x the crush's gain on the power added lately: the ceiling is on
-              what is heard); v is the largest that leaves the band at most SC_CEILING_DB over B
-    hiss      knee(Q_k - O_k, 4, 10) knee((Q_k - O_k) - (Q_j - O_j), 4, 8) (1 - knee(B - Q_k, 18, 26)), j the band
+              what is heard); v is the largest that leaves the band at most SC_CEILING_DB over B.  A level that is
+              new (a moment) may go SC_MOMENT_DB further for SC_MOMENT_SHORT, none of it from SC_MOMENT_LONG on: a
+              hit's spike is the crush's business; when the moment is over, what is left of it is judged on its own
+    hiss      knee(C_k - O_k, 4, 10) knee((C_k - O_k) - (C_j - O_j), 4, 8) (1 - knee(B - C_k, 18, 26)), j the band
               SC_HISS_REACH places away that rose least: a hard "s" or a spitty transient (a drum hit lifts all
-              bands alike), not a breath far under the balance
+              bands alike), not a breath far under the balance (read on C, not on the quick level: the quick level
+              of a steady noise wanders by a few dB)
     ring      knee(L_k - mean(L_k-2, L_k+2), 1, 2.25) knee(L_k - B, -36, -24) (1 - knee(spread, 0.2, 0.3)), L the
               bands over SC_MIDDLE_TAU in dB (for the band itself at most SC_SOUNDING_DB over its quick level,
               SC_USUAL_DB over O_k and SC_SETTLED_DB over C_k: what is left of a burst is not a resonance);
               spread = (mean(L_k-2, L_k+2) - mean(L_k-3, L_k+3)) / (L_k - mean(L_k-3, L_k+3)): a resonance is
-              narrow; a peak wider than a band or two is a region, and the ceiling's business
+              narrow; a peak wider than a band or two is a region, and the ceiling's business; and
+              knee(U_k - max(U_k-1, U_k+1), -1, 0), U what each third octave holds by itself (unmixed C): the band
+              is a peak of its own, or half of one between two bands, not a band beside a peak
     presence  2 to 6.4 kHz standing out, knee(L_k - line, 1.5, 4.5) knee(L_k - B, -9, -3), line: from the octave
               below (or the body at 800 Hz) to the octave above: the band's ceiling is SC_PRESENCE_DROP_DB lower
 
@@ -143,14 +148,18 @@ itself, and a band that wants nothing withheld keeps all of its lift whatever it
 
     shared  = max_k kept_k over the bands of the range (those the lift adds at least SC_SHARED_FRACTION of its most
               to): one plain gain for what EVERY band of the range wants withheld (on a pink balance the broad
-              work is mostly one clean gain); one band under the ceiling keeps it at 1
+              work is mostly one clean gain); one band under the ceiling keeps it at 1.  For the moment a hard "s"
+              lasts it also takes the part of it on bands whose own cut cannot (hiss_shared: below the range, where
+              what is added is a quarter turn ahead of the dry signal); that lets go in SC_HISS_SHARED_REL
     bank    prod_k (1 - c_k held_k): a product of minimum-phase dips, never over 1.  The c_k are solved once per
               control tick (one Gauss-Seidel sweep from the last tick's): band by band, the cut that brings the
               band's output (the mean square over its SC_POINTS frequencies, with the other bands' cuts as they
               are) to what the plain gain kept_k would give there; at most SC_MOST, and never so deep that the
               output could fall below the dry signal next to the band (_deepest_cut: where what is added is out
-              of phase with the dry signal, around the low edge of the range, a deep dip would do that).  A band
-              that is to keep all it has gets a cut only if its neighbours' cuts would leave it more than the
+              of phase with the dry signal, around the low edge of the range, a deep dip would do that), or more
+              than to SM_DRY_FLOOR_BESIDE (0.4 dB under) beside a band held to the curve or inside the range.  A
+              band that is to keep all it has gets a cut only if its neighbours' cuts would leave it more than the
+              plain lift, and a small boost (at most SC_BOOST_MOST) if they leave it less: never more than the
               plain lift; each cut moves towards its solution with SC_CUT_TAU.  The product is realised in
               parallel as its partial
               fractions: a weight on each band's held output and one on its low-pass output.
@@ -257,6 +266,9 @@ SM_FLOOR      = 4.0e-9      # noise-floor guard, added to every level before it 
                             #   -84 dB re a full-scale square wave, about where a pink input of -75 dBFS sits
 DB_PER_NEPER  = 10.0 / math.log(10.0)     # levels are powers: dB = DB_PER_NEPER * ln(power)
 SM_DRY_FLOOR  = 1.0         # no cut of the bank's may take the output under the dry signal next to its band (as a gain)
+SM_DRY_FLOOR_BESIDE = 0.955 #   ... but for this (0.4 dB under) beside a band that is held or stands inside the range
+SC_INSIDE_LO, SC_INSIDE_HI = 0.6, 0.9   # a band the lift adds this much of its most to (power) or less is below the
+                            #   range; this much or more: inside it
 METER_BOTTOM  = 20.0        # a pink spectrum runs from here to the top (the meter's, and the overlap's grid)
 
 # Smooth's law (see SMOOTH in the header).  Levels in dB, referred to the input and to a pink spectrum through the
@@ -265,6 +277,9 @@ SC_CEILING_DB   = 0.75      # the pink ceiling: what is added may take a band th
                             #   further (measured: bands land within +1.5 dB of the balance)
 SC_CEILING_TAU  = 0.300     # judged on the band and the body over this long (s; the meter's time constant) ...
 SC_CEILING_SNAP_DB = 6.0    #   ... but a band whose quick level is this far from that level has a new level
+SC_MOMENT_DB    = 7.5       # a band's level that is new may go this much further over the ceiling for SC_MOMENT_SHORT
+SC_MOMENT_SHORT = 0.030     #   (s): a moment this short is a hit, whose spike the crush keeps the lift off already;
+SC_MOMENT_LONG  = 0.050     #   none of it from SC_MOMENT_LONG (s) on, and what is left of the moment is judged on its own
 SC_UNMIX        = 0.75      # the ceiling's band levels are sharpened this far towards what the bands' overlap says
 SC_UNMIX_LEAST  = 0.25      #   each third octave holds by itself: never below this x the band's own reading ...
 SC_UNMIX_MOST   = 2.0       #   ... nor above this x
@@ -278,6 +293,9 @@ SC_USUAL_DB     = 3.0       #   over its own usual level,
 SC_SETTLED_DB   = 0.5       #   and this far over the level it has had since it last changed
 SC_RING_LO, SC_RING_HI = 1.0, 2.25            # resonance: over the mean of the bands two places either side
 SC_RING_GATE_LO, SC_RING_GATE_HI = -36.0, -24.0   #   once within this much of the balance (dB)
+SC_RING_PEAK_LO, SC_RING_PEAK_HI = -1.0, 0.0  #   ... a peak of its own (or half of one between two bands): what its
+                                              #   third octave holds by itself against what either band next to it
+                                              #   holds, from here (none of the rule), all of it from here (dB)
 SC_NARROW_REACH = 3                           #   ... and narrow: of what it stands over the bands this many places
 SC_NARROW_LO, SC_NARROW_HI = 0.20, 0.30       #   either side by, the bands two places either side have less than
 SC_NARROW_LEAST_DB = 0.5                      #   this part (all of the rule) ... this (none), of at least this (dB)
@@ -285,6 +303,9 @@ SC_HISS_LO, SC_HISS_HI = 4.0, 10.0            # a hard "s", a spitty transient: 
 SC_HISS_REACH   = 3                           #   ... and further over it than a band this many places away is over
 SC_HISS_ALONE_LO, SC_HISS_ALONE_HI = 4.0, 8.0 #   its own (a drum hit lifts them all) ...
 SC_HISS_GATE_LO, SC_HISS_GATE_HI = 18.0, 26.0 #   ... unless this far under the balance (counts less ... not at all)
+SC_HISS_REACH_LO, SC_HISS_REACH_HI = 0.55, 0.85   # a hissing band whose own cut can take this much of what is added on
+                                              #   it or less leaves it to the plain gain; this much or more: none of it
+SC_HISS_SHARED_REL = 0.040                    #   ... which lets go in this (s)
 SC_PRESENCE_TOP = 6400.0                      # presence: bands centred from 2 kHz up to here, over the line from the
 SC_PRESENCE_LO, SC_PRESENCE_HI = 1.5, 4.5     #   octave below (or the body) to the octave above
 SC_PRESENCE_GATE_LO, SC_PRESENCE_GATE_HI = -9.0, -3.0   #   once within this much of the balance:
@@ -294,6 +315,7 @@ SC_REL_TAU      = 0.060     #   ... and falls more slowly (s)
 SC_SHARED_FRACTION = 0.1    # bands on which the lift adds this much of what it adds on the band it adds most to (as
                             #   power) are the range: what EVERY one of them wants withheld is one plain gain
 SC_MOST         = 0.98      # a band's cut takes at most this much of what is added on its centre
+SC_BOOST_MOST   = 0.5       #   ... and gives back at most this much (to restore the plain lift its neighbours take)
 SC_CUT_TAU      = 0.003     # a band's cut moves towards what is solved for it with this (s)
 SC_POINTS       = 3         # a band is solved on this many frequencies: its centre and
 SC_POINT_SPREAD = 1.0 / 9.0 #   this far (octaves) either side of it
@@ -531,7 +553,7 @@ def _knee(value, low, high):
     return t * t * (3.0 - 2.0 * t)
 
 
-def _deepest_cut(real, imag):
+def _deepest_cut(real, imag, floor=SM_DRY_FLOOR):
     """The deepest cut c of a band for which 1 + q (1 - c / (1 + ju)) never falls below SM_DRY_FLOOR in magnitude
     for any u: q = real + j imag is what is added on the band (relative to the dry signal, as the other bands'
     cuts leave it).  With v = 1 - c, D = |1 + q|^2 - floor^2 and G = 1 - floor^2, v is the root of
@@ -540,8 +562,8 @@ def _deepest_cut(real, imag):
     if not (size2 > 0.0) or not math.isfinite(size2):
         return 0.0
     i2 = imag * imag
-    d = (1.0 + real) * (1.0 + real) + i2 - SM_DRY_FLOOR * SM_DRY_FLOOR
-    rest = i2 - (1.0 - SM_DRY_FLOOR * SM_DRY_FLOOR) * d
+    d = (1.0 + real) * (1.0 + real) + i2 - floor * floor
+    rest = i2 - (1.0 - floor * floor) * d
     if d <= 0.0:
         return 0.0
     if rest <= 0.0:
@@ -558,6 +580,7 @@ def _deepest_cut(real, imag):
     else:
         v = 0.5 * rest / qb if qb > 0.0 else 1.0
     return min(max(1.0 - v, 0.0), 1.0)
+
 
 
 def _gauss_jordan(a):
@@ -772,6 +795,8 @@ class SmoothDesign:
             good = False
         self.unmix_base = inverse if good else [[0.0] * n for _ in range(n)]      # (zeros: no sharpening)
         self.ceiling_ticks = max(1, int(math.floor(SC_CEILING_TAU * sr / K + 0.5)))
+        self.moment_ticks = max(2, int(math.floor(SC_MOMENT_LONG * sr / K + 0.5)))
+        self.k_hiss_shared_rel = 1.0 - math.exp(-K / (SC_HISS_SHARED_REL * sr))
         self.k_cut = 1.0 - math.exp(-K / (SC_CUT_TAU * sr))
         self.k_ceiling = 1.0 - math.exp(-K / (SC_CEILING_TAU * sr))
         self.k_middle = 1.0 - math.exp(-K / (SC_MIDDLE_TAU * sr))
@@ -1049,6 +1074,9 @@ class BankControl:
         self.withheld = [0.0] * n       # how much of each band's lift Smooth withholds (smoothed)
         self.cut = [0.0] * n            # the bank's cuts (see _solve_cuts)
         self.shared = 1.0               # Smooth's plain gain on all that is added
+        self.curve = [0.0] * n          # the part of each band's lift the ceiling alone wants withheld (smoothed)
+        self.floor_for = [SM_DRY_FLOOR] * n   # how far each band's cut may take the output under the dry signal
+        self.hiss_shared = 0.0          # what the plain gain withholds for a hard "s" below the range
 
     @staticmethod
     def _db(level):
@@ -1096,6 +1124,10 @@ class BankControl:
                 else:
                     self.ceiling_count[i] = min(self.ceiling_count[i] + 1, de.ceiling_ticks)
                     self.ceiling[i] += (self.fast[i] - self.ceiling[i]) / self.ceiling_count[i]
+                    # a moment is over (SC_MOMENT_LONG): what is left of it is judged on its own, not on the mean
+                    # that holds its spike
+                    if self.ceiling_count[i] == de.moment_ticks and self.fast[i] < self.ceiling[i]:
+                        self.ceiling[i] = self.fast[i]
                 for name in ('fast1', 'fast', 'slow', 'ceiling', 'middle'):   # decayed under -300 dB: cleared, as the
                     if getattr(self, name)[i] < 1.0e-30:                    #   engine clears its state (no denormals)
                         getattr(self, name)[i] = 0.0
@@ -1126,14 +1158,17 @@ class BankControl:
         # Smooth: what it wants withheld on each band (its detectors run all the time, so it starts warm; its law
         # only while it is on or on its way).  Off, every kept part is exactly 1, the plain gain too, and the
         # weights are 0
+        self._lift = lift
         if smooth_depth > 0.0 or (smooth_wanted if smooth_wanted is not None else False):
             self._smooth_law(quick, drive)
         else:
             self.withheld = [0.0] * n
+            self.curve = [0.0] * n
+            self.hiss_shared = 0.0
         depth = smooth_depth
         kept = [1.0 - depth * self.withheld[i] for i in range(n)]
         self.kept_power = [1.0] * n
-        holding = any(kept[i] < 1.0 or self.cut[i] > 0.0 for i in range(n))
+        holding = any(kept[i] < 1.0 or self.cut[i] != 0.0 for i in range(n)) or self.hiss_shared > 0.0
         shared = 1.0
         if depth > 0.0 and holding:
             # the plain gain: what EVERY band of the range wants withheld; a band that wants nothing withheld
@@ -1146,7 +1181,15 @@ class BankControl:
             for i in range(1, n):
                 if de.on[i] and de.last_point_power[i] >= SC_SHARED_FRACTION * reach:
                     most_kept = max(most_kept, kept[i])
-            shared = 1.0 if most_kept < 0.0 else min(max(most_kept, 1.0e-3), 1.0)
+            # how far a band's cut may take the output under the dry signal beside it: not at all below the range
+            # (there the lift adds next to no level, only phase) unless the band is held to the curve; SM_DRY_FLOOR_BESIDE inside
+            # the range, and for a band that is over the curve
+            for i in range(n):
+                inside = _knee(de.last_point_power[i] / reach, SC_INSIDE_LO, SC_INSIDE_HI) if reach > 0.0 else 0.0
+                self.floor_for[i] = SM_DRY_FLOOR - (SM_DRY_FLOOR - SM_DRY_FLOOR_BESIDE) * max(self.curve[i], inside)
+            # ... and, for a hard "s" on bands whose own cut cannot take it (below the range, where what is added is
+            # a quarter turn ahead of the dry signal), what the law leaves to the plain gain (hiss_shared)
+            shared = min(max(min(1.0 if most_kept < 0.0 else most_kept, 1.0 - depth * self.hiss_shared), 1.0e-3), 1.0)
             self._solve_cuts(kept, shared, drive)
         else:
             self.cut = [0.0] * n
@@ -1157,10 +1200,10 @@ class BankControl:
         low = [0.0] * n
         cut = self.cut
         for b in range(n):
-            if cut[b] > 0.0:
+            if cut[b] != 0.0:
                 r = cut[b] * de.residue[b]
                 for other in range(1, n):
-                    if other == b or not (cut[other] > 0.0):
+                    if other == b or cut[other] == 0.0:
                         continue
                     r = r * (1.0 - cut[other] * de.pole_held[b][other])
                 held[b] = 2.0 * r.real / de.damping[b]
@@ -1184,7 +1227,7 @@ class BankControl:
             # what the other bands' cuts leave on this band's frequencies
             z = [1.0 + 0j] * SC_POINTS
             for other in range(1, n):
-                if other == b or not (cut[other] > 0.0):
+                if other == b or cut[other] == 0.0:
                     continue
                 for m in range(SC_POINTS):
                     z[m] = z[m] * (1.0 - cut[other] * de.held_at[b][other][m])
@@ -1202,7 +1245,7 @@ class BankControl:
                     sum_x += e.real * d.real + e.imag * d.imag
                     sum_d += d.real * d.real + d.imag * d.imag
                     sum_e += e.real * e.real + e.imag * e.imag
-                    most = min(most, _deepest_cut(p.real, p.imag))
+                    most = min(most, _deepest_cut(p.real, p.imag, self.floor_for[b]))
                     t = 1.0 + relative * a
                     target += t.real * t.real + t.imag * t.imag
                 # (a band that is to keep all it has gets a cut only where its neighbours' cuts, which turn what is
@@ -1211,11 +1254,11 @@ class BankControl:
                 if sum_d > 1.0e-18:
                     disc = sum_x * sum_x - sum_d * (sum_e - target)
                     c = (sum_x - math.sqrt(disc)) / sum_d if disc > 0.0 else sum_x / sum_d
-                    c = min(max(c, 0.0), most)
+                    c = min(max(c, -SC_BOOST_MOST), most)
                 # the cut moves towards that smoothly (the limit steps when a neighbour's cut moves), and stays
                 # within the limit as it is now
                 c = min(most, cut[b] + de.k_cut * (c - cut[b]))
-                if c < 1.0e-6:
+                if abs(c) < 1.0e-6:
                     c = 0.0
             cut[b] = c
             power = 0.0
@@ -1234,8 +1277,19 @@ class BankControl:
         balance_db = db(self.balance)
         guard = _knee(balance_db - db(0.0), 0.0, SC_GUARD_DB)        # nothing to judge against near silence
         middle = [db(self.middle[i]) if de.on[i] else 0.0 for i in range(n)]
+        settled = [db(self.ceiling[i]) if de.on[i] else 0.0 for i in range(n)]
+        # what each band's own third octave holds (the bands overlap: see the ceiling's sharpening)
+        own_db = [0.0] * n
+        for i in range(n):
+            held = 0.0
+            for other in range(n):
+                held += de.last_unmix[i][other] * self.ceiling[other]
+            if de.on[i]:
+                own_db[i] = db(min(max(held, SC_UNMIX_LEAST * self.ceiling[i]), SC_UNMIX_MOST * self.ceiling[i]))
+        hiss_most = hiss_power = hiss_left = 0.0
         for b in range(1, n):
             wanted = 0.0
+            over_curve = 0.0
             if de.on[b] and de.pink[b] > 0.0:
                 # The pink ceiling.  With what is added, a, kept to a fraction v, the band's power goes up by
                 # 1 + 2 v g re(a) + v^2 g^2 |a|^2 (the mean over the band's frequencies); it may go up until the
@@ -1259,18 +1313,35 @@ class BankControl:
                     own3 += de.last_unmix[b][other] * self.ceiling[other]
                 level = min(max(self.ceiling[b] + SC_UNMIX * (own3 - self.ceiling[b]), SC_UNMIX_LEAST * self.ceiling[b]),
                             SC_UNMIX_MOST * self.ceiling[b])
-                wanted = withheld_for(db(level), SC_CEILING_DB)
-                # a hard "s" or a spitty transient: the band's quick level far over its own usual level, and further
-                # over it than a band an octave away is over its own (a drum hit lifts them all)
+                # (a level that is new, a moment, may go SC_MOMENT_DB further for SC_MOMENT_SHORT: a hit)
+                moment = SC_MOMENT_DB * (1.0 - _knee(self.ceiling_count[b] * de.K / de.sr, SC_MOMENT_SHORT, SC_MOMENT_LONG))
+                wanted = withheld_for(db(level), SC_CEILING_DB + moment)
+                curve_wanted = wanted
+                # a hard "s" or a spitty transient: the band's level far over its own usual level, and further over
+                # it than a band an octave away is over its own (a drum hit lifts them all); both read on the band's
+                # level since it last changed (the quick level of a steady noise, a breath, wanders by a few dB)
 
                 def rise(o):
-                    return quick[o] - self.own[o] if 1 <= o < n and de.on[o] else 1.0e9
+                    return settled[o] - self.own[o] if 1 <= o < n and de.on[o] else 1.0e9
 
-                onset = quick[b] - self.own[b]
+                onset = settled[b] - self.own[b]
                 aside = min(rise(b - SC_HISS_REACH), rise(b + SC_HISS_REACH))
-                wanted = max(wanted, _knee(onset, SC_HISS_LO, SC_HISS_HI)
-                             * _knee(onset - (aside if aside < 1.0e8 else onset), SC_HISS_ALONE_LO, SC_HISS_ALONE_HI)
-                             * (1.0 - _knee(balance_db - quick[b], SC_HISS_GATE_LO, SC_HISS_GATE_HI)))
+                hiss = (_knee(onset, SC_HISS_LO, SC_HISS_HI)
+                        * _knee(onset - (aside if aside < 1.0e8 else onset), SC_HISS_ALONE_LO, SC_HISS_ALONE_HI)
+                        * (1.0 - _knee(balance_db - settled[b], SC_HISS_GATE_LO, SC_HISS_GATE_HI)))
+                wanted = max(wanted, hiss)
+                if hiss > 0.0:
+                    # where the band's own cut cannot take it (below the range what is added is a quarter turn ahead
+                    # of the dry signal), the plain gain does: a hard "s" is broadband and over in a moment.  Weighed
+                    # by the power each hissing band adds now
+                    reach_cut = 1.0
+                    for m in range(SC_POINTS):
+                        a = de.last_added[b][m]
+                        reach_cut = min(reach_cut, _deepest_cut(g * a.real, g * a.imag))
+                    hp = hiss * self.ceiling[b] * self._lift[b]
+                    hiss_most = max(hiss_most, guard * hiss)
+                    hiss_power += hp
+                    hiss_left += hp * (1.0 - _knee(reach_cut, SC_HISS_REACH_LO, SC_HISS_REACH_HI))
                 if b < n - 1:
                     # both judge the band as it sounds now (what is left of a burst in a slower level is not a
                     # resonance)
@@ -1291,7 +1362,11 @@ class BankControl:
                     else:
                         beyond = middle[far_below]
                     spread = (envelope - beyond) / max(here - beyond, SC_NARROW_LEAST_DB)
+                    # ... and a peak of its own, or half of one between two bands (a band beside a peak reads
+                    # some of it)
+                    next_to = max(own_db[b - 1], own_db[b + 1]) if de.on[b + 1] else own_db[b - 1]
                     wanted = max(wanted, _knee(here - envelope, SC_RING_LO, SC_RING_HI)
+                                 * _knee(own_db[b] - next_to, SC_RING_PEAK_LO, SC_RING_PEAK_HI)
                                  * _knee(here - balance_db, SC_RING_GATE_LO, SC_RING_GATE_HI)
                                  * (1.0 - _knee(spread, SC_NARROW_LO, SC_NARROW_HI)))
                     # the presence zone standing out, over the line from the octave below (the body for the lowest
@@ -1304,12 +1379,24 @@ class BankControl:
                         forward = (_knee(here - line, SC_PRESENCE_LO, SC_PRESENCE_HI)
                                    * _knee(here - balance_db, SC_PRESENCE_GATE_LO, SC_PRESENCE_GATE_HI))
                         if forward > 0.0:
-                            wanted = max(wanted, withheld_for(db(level), SC_CEILING_DB - SC_PRESENCE_DROP_DB * forward))
+                            curve_wanted = max(curve_wanted, withheld_for(db(level), SC_CEILING_DB + moment
+                                                                          - SC_PRESENCE_DROP_DB * forward))
+                            wanted = max(wanted, curve_wanted)
                 wanted *= guard
+                over_curve = guard * curve_wanted
             w = self.withheld
             w[b] += (de.k_sc_att if wanted > w[b] else de.k_sc_rel) * (wanted - w[b])
+            cv = self.curve
+            cv[b] += (de.k_sc_att if over_curve > cv[b] else de.k_sc_rel) * (over_curve - cv[b])
+            if cv[b] < 1.0e-7 and over_curve == 0.0:
+                cv[b] = 0.0
             if w[b] < 1.0e-7 and wanted == 0.0:
                 w[b] = 0.0
+        hiss_wanted = hiss_most * hiss_left / hiss_power if hiss_power > 1.0e-30 else 0.0
+        self.hiss_shared += ((de.k_sc_att if hiss_wanted > self.hiss_shared else de.k_hiss_shared_rel)
+                             * (hiss_wanted - self.hiss_shared))
+        if self.hiss_shared < 1.0e-7 and hiss_wanted == 0.0:
+            self.hiss_shared = 0.0
 
 
 class CrushDesign:
