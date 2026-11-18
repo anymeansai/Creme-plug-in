@@ -1,49 +1,39 @@
 # Licence activation: what the plug-in expects from the store
 
-The AnyMeans store is the `anymeans-store` Cloudflare Worker at `https://anymeans-store.selfiat-marketing.workers.dev`. Its existing `/api/activate` and `/api/deactivate` contracts stay as they are. This page adds one thing: a **signed licence** in the activate reply, which the plug-in checks offline every time it loads.
+The store is the `anymeans-store` Cloudflare Worker at `https://anymeans-store.selfiat-marketing.workers.dev`. Its maintainer added a **signed licence** to the activate reply. The plug-in checks it offline every time it loads.
 
-The `activationToken` the store returns today is an HMAC. Only the server can check an HMAC, so the plug-in cannot tell a real token from a made-up one. A signature fixes that: the store signs with a private key it keeps secret, and the plug-in checks with the matching public key built into it.
+## The store's replies
 
-## The change on the store (made by the store's maintainer)
+- **`POST /api/activate` with `{"key", "machineId", "productId"}`.**
+  - **200, a new activation or the same machine again:**
 
-1. **Generate an Ed25519 key pair once.**
-   - The private key is kept as a Worker secret, e.g. `LICENSE_SIGNING_KEY` (PKCS#8, base64).
-   - The **public key goes into the activation spec as 32 raw bytes, base64**. The plug-in builds it in.
-2. **Every successful activate reply gets two more fields,** both on a first activation and when the same machine activates again (`alreadyActive: true`):
+    ```json
+    { "ok": true, "activationToken": "<64 hex, an HMAC only the server can check: stored, not trusted>",
+      "license": { "payload": "anymeans-license-v1|<KEY>|<machineId>|<productId>",
+                   "signature": "<standard base64, with padding, of the 64-byte Ed25519 signature over the payload's UTF-8 bytes>",
+                   "alg": "Ed25519" },
+      "activationsUsed": 1, "maxActivations": 1, "alreadyActive": false }
+    ```
 
-   ```json
-   {
-     "ok": true,
-     "activationToken": "…unchanged…",
-     "license": "<base64url of the payload bytes, no padding>",
-     "signature": "<base64url of the Ed25519 signature over those payload bytes, no padding>",
-     "activationsUsed": 1, "maxActivations": 1, "alreadyActive": false
-   }
-   ```
+    `license` is `null` if the store has no signing key set. **The plug-in treats that as not activated.**
+  - **409:** `code: "activation_limit"`.
+  - **403:** `code` is one of `invalid_key`, `unknown_key` or `wrong_product`.
+  - **400:** `code: "bad_request"`.
 
-3. **The payload** is the UTF-8 bytes of this JSON object. The plug-in parses it after checking the signature, so key order and whitespace do not matter, as long as the signature is over exactly the bytes sent:
+  Every failure carries `{ "ok": false, "code", "error" }`, where `error` is text that can be shown to the user.
+- **`POST /api/deactivate` with `{"key", "machineId"}`.** It returns 200, or 403. A 403 with `code: "not_active_here"` means this machine no longer holds the key.
 
-   ```json
-   { "v": 1, "key": "<normalised key, 20 characters, no dashes>", "machineId": "<exactly as the plug-in sent it>",
-     "productId": "<the record's productId>", "issuedAt": "<ISO 8601 time>" }
-   ```
+## What the plug-in checks
 
-4. **Signing** in the Worker uses WebCrypto: `crypto.subtle.sign("Ed25519", privateKey, payloadBytes)`. This is standard RFC 8032 Ed25519, with SHA-512.
-
-Nothing else on the store needs to change. Deactivate stays `POST {key, machineId}` and returns 200, or 403 with `code: "not_active_here"` when that machine no longer holds the key.
-
-## What the plug-in does with it
-
-- **On a 200 reply**, it checks the signature with the built-in public key. It then checks three fields:
-  - `key` equals the normalised key that was typed;
-  - `machineId` equals this computer's ID;
-  - `productId` equals this plug-in's product ID.
-
-  Only then does it store `license` and `signature`, in a per-user settings file (never in DAW projects).
-- **At every load**, it repeats the same checks offline, with no network. If they fail, it shows the key panel again; it never locks the user out for good.
-- **The machine ID** is `SHA-256("AnyMeans:" + juce::SystemStats::getUniqueDeviceID())` in hex. On macOS that device ID comes from the IOPlatformUUID. The raw ID is never sent or stored.
-- **The key** is normalised before it is sent: upper case, spaces and dashes removed, and the Crockford look-alikes O → 0, I and L → 1. The store's own normalisation already accepts the result.
+- **The payload it signs** is rebuilt on every launch from what the plug-in already has. The stored payload is not trusted:
+  `"anymeans-license-v1|" + KEY + "|" + MACHINE_ID + "|" + PRODUCT_ID`
+  - `KEY` is the stored key, normalised: upper case, every character outside 0–9 and A–Z removed. The plug-in also maps O → 0, and I and L → 1, before it sends the key, and stores the key exactly as sent.
+  - `MACHINE_ID` is this computer's ID: `SHA-256("AnyMeans:" + juce::SystemStats::getUniqueDeviceID())` as lower-case hex.
+  - `PRODUCT_ID` is Crème's ID, `prod_Ve87zT8mss1owN`.
+- **The public key** is Ed25519, raw 32 bytes, hex `7acdbd078095b8d36a9c91dfaa2166c820fbb382bc71d8659bfd1153231e2307`.
+- **The plug-in is activated only if the signature verifies** against the rebuilt payload.
+- **What is stored**, in the per-user settings, never in DAW projects: the key, the token, the payload and the signature. Deactivating deletes all four, but only after the store confirms (200, or 403 `not_active_here`).
 
 ## Test key
 
-Crème's test key (product `prod_Ve87zT8mss1owN`) is given to the owner directly; it is not kept in this public repository. Its licence record has to be added to the Worker's `LICENSES` KV namespace, with the KV key being the 20-character key and the value being the record JSON.
+Crème's test key is given to the owner directly; it is not kept in this public repository. Its licence record has to be added to the Worker's `LICENSES` KV namespace before it works.
