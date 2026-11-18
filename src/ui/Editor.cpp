@@ -1,5 +1,6 @@
 #include "Editor.h"
 
+#include "ActivationPanel.h"
 #include "BalanceMeter.h"
 #include "HeaderControls.h"
 #include "HelpPanel.h"
@@ -11,6 +12,7 @@
 #include "RangeSlider.h"
 #include "SmoothActivity.h"
 #include "Switch.h"
+#include "licensing/Activation.h"
 
 #include <cmath>
 #include <initializer_list>
@@ -44,6 +46,7 @@ namespace
     constexpr int themeMenuIdBase = 100;
     constexpr int scaleMenuIdBase = 200;
     constexpr int aboutMenuId = 300;
+    constexpr int deactivateMenuId = Editor::deactivateMenuItemId;
 
     //==============================================================================
     /** Whole per cent, except that below 10 % the tenths the parameters step in are shown
@@ -268,7 +271,8 @@ namespace
     class Content final : public juce::Component
     {
     public:
-        Content (ui::Skin& skinToUse, juce::AudioProcessorValueTreeState& state, MeterSource* meterSource)
+        Content (ui::Skin& skinToUse, juce::AudioProcessorValueTreeState& state, MeterSource* meterSource,
+                 const std::shared_ptr<licensing::Activation>& activation)
             : deltaButton (skinToUse, state),
               activeSwitch (skinToUse, state),
               helpButton (skinToUse),
@@ -295,6 +299,24 @@ namespace
 
             helpButton.onClick = [this] { setHelpOpen (! isHelpOpen()); };
             helpPanel.onClose = [this] { setHelpOpen (false); };
+
+            // With an activation: the key panel while not activated, and the confirmation that
+            // deactivates. Both cover the controls, like the how-to.
+            if (activation != nullptr)
+            {
+                activationPanel = std::make_unique<ui::ActivationPanel> (skinToUse, activation);
+                deactivatePanel = std::make_unique<ui::DeactivatePanel> (skinToUse, activation);
+                activationPanel->setComponentID (Editor::activationPanelId);
+                deactivatePanel->setComponentID (Editor::deactivatePanelId);
+                deactivatePanel->onClose = [this] { setDeactivateOpen (false); };
+
+                addChildComponent (*activationPanel);
+                addChildComponent (*deactivatePanel);
+
+                // Under the header's buttons in the order of the children, as the how-to is.
+                for (auto* button : std::initializer_list<juce::Component*> { &deltaButton, &activeSwitch, &helpButton, &settingsButton })
+                    button->toFront (false);
+            }
 
             menuLayer.setInterceptsMouseClicks (false, true);
             addAndMakeVisible (menuLayer);
@@ -332,6 +354,10 @@ namespace
         {
             controls.setBounds (0, layout::controlsTop, getWidth(), getHeight() - layout::controlsTop);
             helpPanel.setBounds (controls.getBounds());
+
+            for (auto* panel : std::initializer_list<juce::Component*> { activationPanel.get(), deactivatePanel.get() })
+                if (panel != nullptr)
+                    panel->setBounds (controls.getBounds());
 
             const auto buttonSize = layout::settingsButtonSize;
             const auto gearRight = getWidth() - layout::padX + 6;   // the icon is smaller than the button around it
@@ -392,6 +418,13 @@ namespace
         {
             resized();
             helpPanel.themeChanged();
+
+            if (activationPanel != nullptr)
+                activationPanel->themeChanged();
+
+            if (deactivatePanel != nullptr)
+                deactivatePanel->themeChanged();
+
             repaint();
         }
 
@@ -401,8 +434,19 @@ namespace
         /** Shows the how-to over the controls, or takes it away again. */
         void setHelpOpen (bool shouldBeOpen)
         {
-            if (shouldBeOpen == isHelpOpen())
+            // Nothing opens over the key panel.
+            if (shouldBeOpen == isHelpOpen() || (shouldBeOpen && isLocked()))
                 return;
+
+            // The how-to and the deactivation's confirmation take turns (the confirmation stays
+            // while its request is out).
+            if (shouldBeOpen && isDeactivateOpen())
+            {
+                deactivatePanel->cancel();
+
+                if (isDeactivateOpen())
+                    return;
+            }
 
             // Focus that is inside the how-to goes back to the button that opens it.
             if (! shouldBeOpen && helpPanel.hasKeyboardFocus (true))
@@ -410,10 +454,68 @@ namespace
 
             helpPanel.setVisible (shouldBeOpen);
             helpButton.setToggleState (shouldBeOpen, juce::dontSendNotification);
+            updateControlsEnablement();
+        }
 
-            // The how-to takes every click that would land on the controls under it. This
-            // keeps the keyboard off them as well.
-            controls.setEnabled (! shouldBeOpen);
+        //==============================================================================
+        /** True while the key panel is up: the plug-in is waiting to be activated. */
+        bool isLocked() const noexcept              { return activationPanel != nullptr && activationPanel->isVisible(); }
+        bool isDeactivateOpen() const noexcept      { return deactivatePanel != nullptr && deactivatePanel->isVisible(); }
+
+        /** Shows the key panel over the controls, or takes it away once activated. While it is up
+            the header keeps only the settings button: nothing else does anything until then.
+        */
+        void setLocked (bool locked)
+        {
+            if (activationPanel == nullptr)
+                return;
+
+            if (locked)
+            {
+                setHelpOpen (false);
+                deactivatePanel->setVisible (false);
+            }
+
+            if (locked != isLocked())
+            {
+                if (! locked && activationPanel->hasKeyboardFocus (true))
+                    activationPanel->giveAwayKeyboardFocus();
+
+                activationPanel->setVisible (locked);
+            }
+
+            for (auto* c : std::initializer_list<juce::Component*> { &deltaButton, &activeSwitch, &helpButton })
+                c->setVisible (! locked);
+
+            updateControlsEnablement();
+        }
+
+        /** Shows "Deactivate this computer" over the controls, or takes it away again. */
+        void setDeactivateOpen (bool shouldBeOpen)
+        {
+            if (deactivatePanel == nullptr || shouldBeOpen == isDeactivateOpen() || (shouldBeOpen && isLocked()))
+                return;
+
+            if (shouldBeOpen)
+            {
+                setHelpOpen (false);
+                deactivatePanel->reset();
+            }
+            else if (deactivatePanel->hasKeyboardFocus (true))
+            {
+                settingsButton.grabKeyboardFocus();
+            }
+
+            deactivatePanel->setVisible (shouldBeOpen);
+            updateControlsEnablement();
+        }
+
+        /** Whatever covers the controls takes every click that would land on them. This keeps
+            the keyboard off them as well.
+        */
+        void updateControlsEnablement()
+        {
+            controls.setEnabled (! (isHelpOpen() || isLocked() || isDeactivateOpen()));
         }
 
         /** Keys come up to here from whichever control has the focus, if it had no use for them. */
@@ -422,7 +524,16 @@ namespace
             const auto mods = key.getModifiers();
 
             // Anything with Ctrl, Cmd or Alt is left for the host.
-            if (! isHelpOpen() || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+            if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+                return false;
+
+            if (isDeactivateOpen() && key.isKeyCode (juce::KeyPress::escapeKey))
+            {
+                deactivatePanel->cancel();
+                return true;
+            }
+
+            if (! isHelpOpen())
                 return false;
 
             if (key.isKeyCode (juce::KeyPress::escapeKey))
@@ -440,6 +551,8 @@ namespace
         ui::SettingsButton settingsButton;
         Controls controls;
         ui::HelpPanel helpPanel;        // the how-to: covers the controls while it is open
+        std::unique_ptr<ui::ActivationPanel> activationPanel;     // with an activation only
+        std::unique_ptr<ui::DeactivatePanel> deactivatePanel;
         juce::Component menuLayer;      // the settings menu is shown in here, above everything else
 
     private:
@@ -452,12 +565,15 @@ namespace
 
 //==============================================================================
 struct Editor::Impl final : private ui::Preferences::Listener,
+                            private licensing::Activation::Listener,
                             private juce::MouseListener
 {
-    Impl (Editor& owner, juce::AudioProcessorValueTreeState& state)
+    Impl (Editor& owner, juce::AudioProcessorValueTreeState& state, std::shared_ptr<licensing::Activation> activationToUse)
         : editor (owner),
+          activation (std::move (activationToUse)),
           lookAndFeel (std::make_shared<ui::CremeLookAndFeel>()),
-          content (lookAndFeel->getSkin(), state, dynamic_cast<MeterSource*> (&owner.processor))   // there may be no meter
+          content (lookAndFeel->getSkin(), state, dynamic_cast<MeterSource*> (&owner.processor),   // there may be no meter
+                   activation)
     {
         theme = preferences->getTheme();
         lookAndFeel->setTheme (theme);
@@ -476,11 +592,23 @@ struct Editor::Impl final : private ui::Preferences::Listener,
         setSmoothAmount (content.controls.smoothSwitch.getSmoothAmount());
 
         preferences->addListener (this);
+
+        if (activation != nullptr)
+        {
+            // Opening a window reads the licence again: another host may have activated or
+            // deactivated this computer since.
+            activation->refresh();
+            activation->addListener (this);
+            content.setLocked (! activation->isActivated());
+        }
     }
 
     ~Impl() override
     {
         preferences->removeListener (this);
+
+        if (activation != nullptr)
+            activation->removeListener (this);
 
         if (resizeCorner != nullptr)
             resizeCorner->removeMouseListener (this);
@@ -564,7 +692,7 @@ struct Editor::Impl final : private ui::Preferences::Listener,
     }
 
     //==============================================================================
-    void showSettingsMenu()
+    juce::PopupMenu makeSettingsMenu()
     {
         juce::PopupMenu menu;
         menu.setLookAndFeel (lookAndFeel.get());
@@ -583,8 +711,23 @@ struct Editor::Impl final : private ui::Preferences::Listener,
                           juce::String (juce::roundToInt (windowScales[i] * 100.0f)) + "%",
                           true, std::abs (currentScale - windowScales[i]) < 0.004f);
 
+        if (activation != nullptr && activation->isActivated())
+        {
+            menu.addSeparator();
+            menu.addSectionHeader ("LICENCE");
+            menu.addItem (deactivateMenuId, juce::String::fromUTF8 ("Deactivate this computer\xe2\x80\xa6"),
+                          ! activation->isBusy(), false);
+        }
+
         menu.addSeparator();
         menu.addItem (aboutMenuId, juce::String::fromUTF8 ("Cr\xc3\xa8me ") + CREME_VERSION_STRING, false, false);
+
+        return menu;
+    }
+
+    void showSettingsMenu()
+    {
+        auto menu = makeSettingsMenu();
 
         // Shown inside the editor, never as a separate desktop window and never modally.
         // The callback owns a reference to the look-and-feel: the menu may outlive the editor by a moment.
@@ -615,6 +758,30 @@ struct Editor::Impl final : private ui::Preferences::Listener,
         {
             preferences->setWindowScale (windowScales[result - scaleMenuIdBase], true);
         }
+        else if (result == deactivateMenuId)
+        {
+            content.setDeactivateOpen (true);
+        }
+    }
+
+    //==============================================================================
+    void activationChanged (bool isActivated) override
+    {
+        content.setLocked (! isActivated);
+    }
+
+    /** The key field takes the keyboard when the window comes up locked. */
+    void focusKeyFieldSoon()
+    {
+        if (content.activationPanel == nullptr)
+            return;
+
+        juce::MessageManager::callAsync ([safeEditor = juce::Component::SafePointer<Editor> (&editor)]
+        {
+            if (auto* e = safeEditor.getComponent())
+                if (e->impl != nullptr && e->impl->content.isLocked())
+                    e->impl->content.activationPanel->focusKeyField();
+        });
     }
 
     //==============================================================================
@@ -631,6 +798,7 @@ struct Editor::Impl final : private ui::Preferences::Listener,
     //==============================================================================
     Editor& editor;
     juce::SharedResourcePointer<ui::Preferences> preferences;
+    std::shared_ptr<licensing::Activation> activation;          // nullptr when none is needed
     std::shared_ptr<ui::CremeLookAndFeel> lookAndFeel;
     Content content;
     juce::Component::SafePointer<juce::Component> resizeCorner;
@@ -642,12 +810,13 @@ struct Editor::Impl final : private ui::Preferences::Listener,
 };
 
 //==============================================================================
-Editor::Editor (juce::AudioProcessor& p, juce::AudioProcessorValueTreeState& state)
+Editor::Editor (juce::AudioProcessor& p, juce::AudioProcessorValueTreeState& state,
+                std::shared_ptr<licensing::Activation> activation)
     : AudioProcessorEditor (p)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
-    impl = std::make_unique<Impl> (*this, state);
+    impl = std::make_unique<Impl> (*this, state, std::move (activation));
 
     setOpaque (true);
 
@@ -680,6 +849,16 @@ ThemeId Editor::getTheme() const noexcept
     return impl->theme;
 }
 
+juce::PopupMenu Editor::createSettingsMenu()
+{
+    return impl->makeSettingsMenu();
+}
+
+void Editor::chooseSettingsMenuItem (int itemId)
+{
+    impl->menuFinished (itemId);
+}
+
 void Editor::paint (juce::Graphics& g)
 {
     // The interface covers the window; this only shows if a host imposes another aspect ratio.
@@ -691,6 +870,19 @@ void Editor::resized()
 {
     if (impl != nullptr)
         impl->updateLayout();
+}
+
+void Editor::parentHierarchyChanged()
+{
+    // On screen now, perhaps: if the key panel is up, its field takes the keyboard.
+    if (impl != nullptr && isShowing())
+        impl->focusKeyFieldSoon();
+}
+
+void Editor::visibilityChanged()
+{
+    if (impl != nullptr && isShowing())
+        impl->focusKeyFieldSoon();
 }
 
 } // namespace creme

@@ -19,9 +19,18 @@ Done by hand, with an EQ and a limiter on a parallel bus, the trick brings probl
 | **Delta (Δ)** | Plays only what Crème adds, without the dry signal and kept to the range you set: the crushed top on its own, like soloing the parallel bus. Mix and Output still apply. |
 | **Active** | Click-free bypass. |
 | **How to use (?)** | Opens a short how-to inside the plug-in, over the controls. Click it again, press Escape or use the panel's close button to go back. |
-| **Settings (gear)** | Look (Crème Brûlée, Whipped, Espresso) and window size. Both are remembered for every instance. |
+| **Settings (gear)** | Look (Crème Brûlée, Whipped, Espresso) and window size. Both are remembered for every instance. Once this computer is activated, also **Deactivate this computer…** (see **Activation**). |
 
 Knobs: drag to turn, hold Shift for fine adjustment, double-click to reset, double-click the value to type one.
+
+## Activation
+
+Crème needs a licence key: it is in your purchase email. (Only a build made with `-DCREME_REQUIRE_ACTIVATION=ON` asks for it, as release builds will be; the default build, for testing, does not.)
+
+- **Activating.** Until this computer is activated, Crème passes the audio through untouched and shows the key panel instead of its controls. Type or paste the key (`XXXXX-XXXXX-XXXXX-XXXXX`; spaces, dashes and lower case make no difference) and click **Activate** or press Return. This needs an internet connection once; after that Crème works offline and never asks again on this computer. A key works on 2 computers. If something goes wrong, the panel says what, and you can always try again.
+- **Moving to a new computer.** On the old one, choose **Deactivate this computer…** in the settings (gear) menu and confirm: the key is freed, and Crème locks there. Then activate the new one. If the old computer is gone or the store cannot be reached, write to support@anymeansaudio.com.
+- **What is sent.** Activating sends your key, an anonymous ID for this computer (a SHA-256 hash; the computer's own ID never leaves it) and Crème's product ID to the AnyMeans store over HTTPS. Deactivating sends the key and the ID. Nothing else is sent, ever, and nothing at all while Crème is simply in use.
+- **What is kept.** The licence the store signs is kept with your user settings (`~/Library/Application Support/Anymeans/Creme.activation` on a Mac), never in a DAW project, and is checked offline every time Crème loads: its Ed25519 signature, with the store's public key, and that it names Crème, your key and this computer. The check uses [Monocypher](third_party/monocypher/LICENCE.md) (BSD-2-Clause or CC0); the code is in `src/licensing/`.
 
 ## How to use
 

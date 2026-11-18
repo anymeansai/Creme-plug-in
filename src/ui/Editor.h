@@ -3,8 +3,11 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <memory>
+
 namespace creme
 {
+namespace licensing { class Activation; }
 
 /** The three looks, selectable from the settings menu. */
 enum class ThemeId
@@ -19,6 +22,10 @@ inline constexpr int numThemes = 3;
 /** The plug-in window. Depends only on the parameter tree and, if the processor offers one,
     its meter (creme::MeterSource), not on the processor class.
 
+    Given an activation, the window shows the key panel over the controls for as long as this
+    computer is not activated, and offers "Deactivate this computer…" in the settings menu once it
+    is. Without one (a build that needs no activation) there is neither.
+
     The interface is designed at baseWidth x baseHeight and scaled as a whole, so the
     window keeps that aspect ratio at every size. The look and the window size are
     global user preferences shared by every open Creme window, not session state.
@@ -26,7 +33,8 @@ inline constexpr int numThemes = 3;
 class Editor final : public juce::AudioProcessorEditor
 {
 public:
-    Editor (juce::AudioProcessor&, juce::AudioProcessorValueTreeState&);
+    Editor (juce::AudioProcessor&, juce::AudioProcessorValueTreeState&,
+            std::shared_ptr<licensing::Activation> activation = nullptr);
     ~Editor() override;
 
     /** The size of the window at 100 %, in logical pixels. */
@@ -37,8 +45,23 @@ public:
     void applyTheme (ThemeId);
     ThemeId getTheme() const noexcept;
 
+    /** The settings menu as the gear opens it, and what choosing one of its items does (for the
+        tests and the snapshot tool, which cannot click inside a menu).
+    */
+    juce::PopupMenu createSettingsMenu();
+    void chooseSettingsMenuItem (int itemId);
+
     void paint (juce::Graphics&) override;
     void resized() override;
+    void parentHierarchyChanged() override;
+    void visibilityChanged() override;
+
+    /** Component IDs of the activation's panels and the settings menu's item, for the snapshot tool
+        and the tests.
+    */
+    static constexpr const char* activationPanelId = "activation-panel";
+    static constexpr const char* deactivatePanelId = "deactivate-panel";
+    static constexpr int deactivateMenuItemId = 400;
 
 private:
     struct Impl;

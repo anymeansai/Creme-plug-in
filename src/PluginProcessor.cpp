@@ -19,9 +19,15 @@ namespace
 }
 
 Processor::Processor()
+    : Processor (nullptr)
+{
+}
+
+Processor::Processor (std::shared_ptr<licensing::Activation> activationToUse)
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      activation (std::move (activationToUse)),
       state (*this, nullptr, stateType, params::createLayout())
 {
     cremeValue    = state.getRawParameterValue (params::id::creme);
@@ -83,7 +89,9 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass) noex
     p.outputDb = outputValue->load (std::memory_order_relaxed);
     p.smooth   = smoothValue->load (std::memory_order_relaxed) >= 0.5f;
     p.delta    = deltaValue->load (std::memory_order_relaxed) >= 0.5f;
-    p.bypassed = forceBypass || bypassParam->get();
+    // Locked, the engine's own bypass passes the input through bit for bit (and the meter idles);
+    // the moment this computer is activated it fades into processing without a click.
+    p.bypassed = forceBypass || bypassParam->get() || isLocked();
 
     engine.setParams (p);
     engine.process (buffer);
@@ -132,7 +140,7 @@ void Processor::setMeteringWanted (bool wanted) noexcept
 
 juce::AudioProcessorEditor* Processor::createEditor()
 {
-    return new Editor (*this, state);
+    return new Editor (*this, state, activation);
 }
 
 void Processor::getStateInformation (juce::MemoryBlock& destData)
@@ -173,5 +181,10 @@ void Processor::setStateInformation (const void* data, int sizeInBytes)
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
+   #if CREME_REQUIRE_ACTIVATION
+    // Locked until this computer is activated; every instance in the process shares the activation.
+    return new creme::Processor (creme::licensing::Activation::getShared());
+   #else
     return new creme::Processor();
+   #endif
 }

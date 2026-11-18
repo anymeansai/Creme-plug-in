@@ -2,10 +2,12 @@
 
 #include "Metering.h"
 #include "dsp/CremeEngine.h"
+#include "licensing/Activation.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <atomic>
+#include <memory>
 
 namespace creme
 {
@@ -14,7 +16,17 @@ class Processor final : public juce::AudioProcessor,
                         public MeterSource
 {
 public:
+    /** A plug-in that needs no activation. */
     Processor();
+
+    /** A plug-in that is locked until the activation says this computer is activated: until then
+        its output is its input, bit for bit, and its editor shows the key panel. With no activation
+        (nullptr) it is never locked. The plug-in itself is made with the process's own activation
+        when it is built with CREME_REQUIRE_ACTIVATION (see createPluginFilter); the tests give it one
+        of their own.
+    */
+    explicit Processor (std::shared_ptr<licensing::Activation>);
+
     ~Processor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -49,6 +61,12 @@ public:
 
     juce::AudioProcessorValueTreeState& getState() noexcept { return state; }
 
+    /** The activation this plug-in waits for, or nullptr if it needs none. */
+    const std::shared_ptr<licensing::Activation>& getActivation() const noexcept { return activation; }
+
+    /** True while the plug-in waits to be activated. Any thread, lock-free. */
+    bool isLocked() const noexcept { return activation != nullptr && ! activation->isActivated(); }
+
     // MeterSource: the engine measures only while at least one editor is showing the meter,
     // and there is a reading only while the host is running the plug-in.
     Metering getMetering() const noexcept override;
@@ -57,6 +75,7 @@ public:
 private:
     void render (juce::AudioBuffer<float>&, bool forceBypass) noexcept;
 
+    const std::shared_ptr<licensing::Activation> activation;   // before the state: there for as long as anything else
     juce::AudioProcessorValueTreeState state;
 
     std::atomic<float>* cremeValue    = nullptr;
