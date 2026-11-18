@@ -3,7 +3,7 @@
 ## Next session
 
 1. **Clickable zone labels.** Clicking CREAM sets the range to 4–16 kHz, and clicking AIR sets it to 10–20 kHz. Each click is one host gesture covering both parameters, so the host can undo it in one step. The work is already specified in the workflow script `creme-clickable-zones` and scheduled for Monday 16 November, 10 pm MST.
-2. **Licence activation.** Waits for launch: the plug-in is still in testing and the activation server does not exist yet. The decisions are recorded below.
+2. **Licence activation.** In progress: the store exists (see docs/ACTIVATION.md for the signed-licence format the plug-in verifies; the store's maintainer adds the signature and publishes the public key). The plug-in side is being built; the lock is switched on once the public key is known.
 
 ## Licence activation (reviewed brief)
 
