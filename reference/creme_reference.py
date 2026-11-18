@@ -163,6 +163,13 @@ itself, and a band that wants nothing withheld keeps all of its lift whatever it
               plain lift; each cut moves towards its solution with SC_CUT_TAU.  The product is realised in
               parallel as its partial
               fractions: a weight on each band's held output and one on its low-pass output.
+    skirt   1 - c_s LP: a one-pole low-pass on the sheen's high-pass corner (SH_HP_RATIO x the low edge), and a
+              cut of it on what the bank lets through.  Below the range what is added is small and a quarter turn
+              ahead of the dry signal; every dip lags below its centre, so the dips turn it towards the dry
+              signal's phase and it would add MORE than the plain lift there.  The skirt takes a little of what is
+              added far below the range and turns the rest ahead again (a low cut leads).  c_s is solved like a
+              cut, after the bands, for the plain lift on SC_SKIRT_POINTS x its corner, never a boost (at most
+              SC_SKIRT_MOST); the bands are solved with it in place.  Its low-pass runs while Smooth is (at all) on.
 
 The engine also measures, for the interface, how much less is added in the range because of Smooth
 (CremeEngine.cpp; no part of the audio).
@@ -319,6 +326,9 @@ SC_BOOST_MOST   = 0.5       #   ... and gives back at most this much (to restore
 SC_CUT_TAU      = 0.003     # a band's cut moves towards what is solved for it with this (s)
 SC_POINTS       = 3         # a band is solved on this many frequencies: its centre and
 SC_POINT_SPREAD = 1.0 / 9.0 #   this far (octaves) either side of it
+SC_SKIRT_POINTS = (0.55, 0.9, 1.6)   # the skirt (see SMOOTH) is solved on these frequencies, as ratios of its corner
+                            #   (the sheen's high-pass corner, SH_HP_RATIO x the low edge) ...
+SC_SKIRT_MOST   = 0.98      #   ... and takes at most this much of what is added far below its corner
 
 
 # ----------------------------------------------------------------------------- the bank's quick and own levels
@@ -824,7 +834,7 @@ class SmoothDesign:
         a2 = np.abs(self.added(coefs, self.grid_tan)) ** 2
         return float(step * (np.sum(a2) - 0.5 * (a2[0] + a2[-1])))
 
-    def lift(self, coefs):
+    def lift(self, coefs, skirt_g=1.0):
         """What the lift given by the section coefficients (g, k, alpha, beta for each section, as the engine holds
         them) means for each band.  Returns the band's mean square for a unit pink spectrum after the lift (band
         levels divided by it are levels of the input), and keeps for Smooth:
@@ -859,6 +869,23 @@ class SmoothDesign:
                       and power[j] > 1.0e-30)
             for b in range(n):
                 self.last_unmix[j][b] = self.unmix_base[j][b] * power[b] / pink if usable else (1.0 if j == b else 0.0)
+        # the skirt: a one-pole low-pass, 1 / (1 + j t / g), on the sheen's high-pass corner as the lift stands; on every
+        # band's frequencies, and on its own (SC_SKIRT_POINTS x its corner, where the lift's skirt is), with what the
+        # lift adds there and every band's held output there
+        self.skirt_g = skirt_g
+
+        def low_pass(t):
+            x = t / skirt_g
+            scale = 1.0 / (1.0 + x * x)
+            return complex(scale, -x * scale)
+
+        self.skirt_at = [[low_pass(self.point_tan[b][m]) for m in range(SC_POINTS)] for b in range(n)]
+        corner = math.atan(skirt_g)
+        tans = [math.tan(min(r * corner, 0.47 * math.pi)) for r in SC_SKIRT_POINTS]
+        self.skirt_low = [low_pass(t) for t in tans]
+        self.skirt_added = [complex(v) for v in self.added(coefs, tans)]
+        self.skirt_held = [[complex(self.band[k].held_response([t])[0]) if self.on[k] else 0j for t in tans]
+                           for k in range(n)]
         return power, None
 
 
@@ -1077,6 +1104,7 @@ class BankControl:
         self.curve = [0.0] * n          # the part of each band's lift the ceiling alone wants withheld (smoothed)
         self.floor_for = [SM_DRY_FLOOR] * n   # how far each band's cut may take the output under the dry signal
         self.hiss_shared = 0.0          # what the plain gain withholds for a hard "s" below the range
+        self.skirt_cut = 0.0            # the skirt's cut (see _solve_cuts)
 
     @staticmethod
     def _db(level):
@@ -1168,7 +1196,8 @@ class BankControl:
         depth = smooth_depth
         kept = [1.0 - depth * self.withheld[i] for i in range(n)]
         self.kept_power = [1.0] * n
-        holding = any(kept[i] < 1.0 or self.cut[i] != 0.0 for i in range(n)) or self.hiss_shared > 0.0
+        holding = (any(kept[i] < 1.0 or self.cut[i] != 0.0 for i in range(n)) or self.hiss_shared > 0.0
+                   or self.skirt_cut != 0.0)
         shared = 1.0
         if depth > 0.0 and holding:
             # the plain gain: what EVERY band of the range wants withheld; a band that wants nothing withheld
@@ -1193,6 +1222,7 @@ class BankControl:
             self._solve_cuts(kept, shared, drive)
         else:
             self.cut = [0.0] * n
+            self.skirt_cut = 0.0
         self.shared = shared
         # the cuts as the bank realises them: the partial fractions of their product, a weight on each band's held
         # output and one on its low-pass output
@@ -1225,7 +1255,8 @@ class BankControl:
                 cut[b] = 0.0
                 continue
             # what the other bands' cuts leave on this band's frequencies
-            z = [1.0 + 0j] * SC_POINTS
+            # (the skirt's cut is one of them)
+            z = [1.0 - self.skirt_cut * de.skirt_at[b][m] for m in range(SC_POINTS)]
             for other in range(1, n):
                 if other == b or cut[other] == 0.0:
                     continue
@@ -1266,6 +1297,32 @@ class BankControl:
                 f = 1.0 - c * de.held_at[b][b][m]
                 power += (z[m].real * z[m].real + z[m].imag * z[m].imag) * (f.real * f.real + f.imag * f.imag)
             self.kept_power[b] = shared * shared * power / SC_POINTS
+        # the skirt: the cut of its low-pass that brings its own frequencies, below the range, back to what the plain
+        # gain gives there (the bands' dips turn what is added there towards the dry signal's phase, and that would
+        # add MORE than the plain lift; its low-pass cut turns it back, and takes a little of it).  Never a boost.
+        sum_x = sum_d = sum_e = target = 0.0
+        for m in range(len(SC_SKIRT_POINTS)):
+            bk = 1.0 + 0j
+            for k in range(1, n):
+                if cut[k] != 0.0:
+                    bk = bk * (1.0 - cut[k] * de.skirt_held[k][m])
+            a = gain * de.skirt_added[m]
+            p = a * bk
+            e = 1.0 + p
+            d = p * de.skirt_low[m]
+            sum_x += e.real * d.real + e.imag * d.imag
+            sum_d += d.real * d.real + d.imag * d.imag
+            sum_e += e.real * e.real + e.imag * e.imag
+            t = 1.0 + a
+            target += t.real * t.real + t.imag * t.imag
+        c = 0.0
+        if sum_d > 1.0e-18:
+            disc = sum_x * sum_x - sum_d * (sum_e - target)
+            c = (sum_x - math.sqrt(disc)) / sum_d if disc > 0.0 else sum_x / sum_d
+            c = min(max(c, 0.0), SC_SKIRT_MOST)
+        self.skirt_cut += de.k_cut * (c - self.skirt_cut)
+        if abs(self.skirt_cut) < 1.0e-6:
+            self.skirt_cut = 0.0
 
     def _smooth_law(self, quick, drive):
         """Smooth's law: how much of each band's lift to withhold, smoothed (quick up, slower down).  Bands 1 to
@@ -1591,6 +1648,10 @@ class Engine:
         self.bank.reset()
         self.sh_cur = self.sh_tgt = 1.0     # Smooth's plain gain, interpolated like the weights
         self.sh_inc = 0.0
+        self.sk_st = [0.0] * n              # the skirt's low-pass, its weight (interpolated like the plain gain), and
+        self.sk_cur = self.sk_tgt = 0.0     #   whether it runs (while Smooth is at all on)
+        self.sk_inc = 0.0
+        self.sk_running = False
 
     def _targets(self):
         g_db = G_MAX_DB * self.s_amt.b
@@ -1665,6 +1726,7 @@ class Engine:
             self.sm_lift = None
         smoothers = (self.s_amt, self.s_lo, self.s_hi, self.s_t, self.s_mix, self.s_out, self.s_dry, self.s_depth)
         lift_coefs = list(self.cur[:12])    # the sections as they were at the end of the last period
+        skirt_g = float(np.float32(self.cur[16]))   # ... and the skirt's corner (the sheen's high-pass corner) then
         if any(s.moving() or s.a != s.target for s in smoothers):
             for s in smoothers:
                 s.tick(self.sm_coef)
@@ -1687,7 +1749,7 @@ class Engine:
         # 4) the bank: band powers in, weights and Smooth's plain gain for the coming period out.  The weights are
         #    those of  shared * (air + sum_k (w_k * held_k(air) + wl_k * lowpass_k(air)))
         if self.sm_lift is None:
-            self.sm_lift, self.sm_most = self.sm.lift(lift_coefs)
+            self.sm_lift, self.sm_most = self.sm.lift(lift_coefs, skirt_g)
         scale = 1.0 / (self.nch * self.K)
         power = [scale * sum(self.sm_acc[ch][i] for ch in range(self.nch)) for i in range(SM_BANDS)]
         body = scale * sum(self.sm_body_acc)
@@ -1703,6 +1765,12 @@ class Engine:
         self.sm_wl_inc = [(t - w) / self.K for t, w in zip(self.sm_wl_tgt, self.sm_wl)]
         self.sh_tgt = float(np.float32(self.bank.shared))
         self.sh_inc = (self.sh_tgt - self.sh_cur) / self.K
+        # the skirt: its low-pass runs while Smooth is (at all) on, and takes its cut of what the bank lets through
+        self.sk_tgt = float(np.float32(self.bank.skirt_cut))
+        self.sk_inc = (self.sk_tgt - self.sk_cur) / self.K
+        self.sk_running = self.s_depth.b > 0.0 or self.sk_cur != 0.0 or self.sk_tgt != 0.0
+        if not self.sk_running:
+            self.sk_st = [0.0] * self.nch
 
     # -- audio --------------------------------------------------------------
     def _sheen_sample(self, ch, xi, g_hp, g_lp, r32):
@@ -1832,6 +1900,7 @@ class Engine:
                 self.sm_w = list(self.sm_w_tgt)     # land exactly on the values the last ramps were heading for
                 self.sm_wl = list(self.sm_wl_tgt)
                 self.sh_cur = self.sh_tgt
+                self.sk_cur = self.sk_tgt
                 self._control_tick()
                 self.count = K
             self.count -= 1
@@ -1848,6 +1917,9 @@ class Engine:
                 sw[b] += self.sm_w_inc[b]
                 swl[b] += self.sm_wl_inc[b]
             self.sh_cur += self.sh_inc
+            self.sk_cur += self.sk_inc
+            sk_g = r32(self.sm.skirt_g) if self.sk_running else 0.0
+            sk_a = r32(sk_g / r32(1.0 + sk_g))
             # bypass crossfade position (raised cosine)
             if self.bypass_pos != self.bypass_target:
                 d = self.bypass_step if self.bypass_target > self.bypass_pos else -self.bypass_step
@@ -1920,6 +1992,13 @@ class Engine:
                 heard_band = body.heard[0] * v1 + body.heard[1] * v3
                 self.sm_body_acc[ch] += heard_band * heard_band
                 added[ch] = r32(r32(self.sh_cur) * r32(air + held))   # with Smooth's plain gain
+                if self.sk_running:
+                    # the skirt: its cut of the one-pole low-pass of what the bank lets through
+                    st = self.sk_st[ch]
+                    v = r32(r32(added[ch] - st) * sk_a)
+                    low = r32(v + st)
+                    self.sk_st[ch] = r32(low + v)
+                    added[ch] = r32(added[ch] - r32(r32(self.sk_cur) * low))
             # the crush's gain for this sample, from the bands of all the channels
             c = self._crush_sample(bands, r32)
             g_hp = self.cr_g_hp

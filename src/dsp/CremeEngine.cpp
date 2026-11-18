@@ -149,6 +149,13 @@
 // Each cut moves towards its solution in cutTime. The product is realised in parallel as its partial fractions
 // (every band's poles are its own filter's): a weight on each band's held output and one on its low-pass
 // output, interpolated per sample.
+// Below the range what is added is small and a quarter turn ahead of the dry signal, and every dip lags below its
+// centre: the dips turn it towards the dry signal's phase, and there it would add MORE than the plain lift (1.5 dB at
+// 1.6 kHz with a 5 kHz bump held at 100 % from 4 kHz). The skirt takes that back: a one-pole low-pass on the sheen's
+// high-pass corner (0.45 x the low edge) and a cut of it, 1 - skirtCut LP, on what the bank lets through. It takes a
+// little of what is added far below the range and turns the rest ahead again (a low cut leads). Its cut is solved like
+// a band's, after the bands, for the plain lift on skirtPointRatio x its corner, never a boost (at most skirtMost), and
+// every band is solved with it in place. Its low-pass runs while Smooth is (at all) on.
 //
 // For the interface it measures what it holds back: the power added lately in each band, in the
 // range (the meter's filters on the bands' centres), with what each band keeps with Smooth and
@@ -338,6 +345,9 @@ namespace
     constexpr double smoothMost      = 0.98;      // a band's cut takes at most this much of what is added on its centre
     constexpr double boostMost       = 0.5;      // ... and gives back at most this much (to restore the plain lift)
     constexpr double cutTime         = 0.003;     // a band's cut moves towards what is solved for it with this (s)
+    constexpr int    skirtPoints     = 3;         // the skirt (see the header) is solved on these frequencies, as ratios
+    constexpr double skirtPointRatio[skirtPoints] = { 0.55, 0.9, 1.6 };   //   of its corner (the sheen's, 0.45 x the low edge)
+    constexpr double skirtMost       = 0.98;      // ... and takes at most this much of what is added far below its corner
     constexpr int    bandPoints      = 3;         // a band is solved on this many frequencies: its centre and
     constexpr double pointSpread     = 1.0 / 9.0; //   this far (octaves) either side of it
     constexpr double heldBackTime    = 0.150;     // the held-back reading: one pole on its dB ...
@@ -1045,6 +1055,7 @@ struct Engine::Impl
         bodyState1.assign (perChannel, 0.0f);
         bodyState2.assign (perChannel, 0.0f);
         bodyEnergy.assign (perChannel, 0.0f);
+        skirtState.assign (perChannel, 0.0f);
 
         auditionState.assign (perChannel * auditionStates, 0.0f);
 
@@ -1194,8 +1205,12 @@ private:
     /** Smooth as it is before it has heard anything. */
     void clearSmooth() noexcept
     {
-        for (auto* states : { &bandState1, &bandState2, &bandEnergy, &bodyState1, &bodyState2, &bodyEnergy })
+        for (auto* states : { &bandState1, &bandState2, &bandEnergy, &bodyState1, &bodyState2, &bodyEnergy, &skirtState })
             std::fill (states->begin(), states->end(), 0.0f);
+
+        skirtCut = 0.0;
+        skirtWeight = skirtWeightTarget = skirtWeightStep = 0.0f;
+        skirtRunning = false;
 
         for (int b = 0; b < numBands; ++b)
         {
@@ -1511,12 +1526,14 @@ private:
             const auto centre = b == numBands - 1 ? topListenerHz : firstBandHz * std::exp2 ((b - 1) / 3.0);
             bandOn[b] = centre <= topBandRatio * sampleRate;
             centreTan[b] = 1.0;
+            bandDesign[b] = {};
             bandG[b] = bandC1[b] = bandC2[b] = bandHeld[b] = bandHeard1[b] = bandHeard3[b] = 0.0f;
 
             if (! bandOn[b])    // all its coefficients are zero: it stays silent and costs nothing more
                 continue;
 
             designs[b] = designBand (centre, bandQ, sampleRate);
+            bandDesign[b] = designs[b];
             setBandCoefs (designs[b], bandG[b], bandC1[b], bandC2[b], bandHeard1[b], bandHeard3[b]);
             bandHeld[b] = static_cast<float> (designs[b].k);
             centreTan[b] = std::tan (pi * centre / sampleRate);
@@ -1782,6 +1799,39 @@ private:
             for (int b = 0; b < numBands; ++b)
                 unmix[j][b] = usable ? unmixBase[j][b] * bandLift[b] / pink : (j == b ? 1.0 : 0.0);
         }
+
+        // The skirt: a one-pole low-pass, 1 / (1 + j t / g), on the sheen's high-pass corner as the lift stands; on
+        // every band's frequencies, and on its own (skirtPointRatio x its corner, where the lift's skirt is), with what
+        // the lift adds there and every band's held output there.
+        skirtG = current[sheenHighPassIndex];
+        const auto g = static_cast<double> (skirtG);
+        const auto lowPassAt = [g] (double tangent, double& real, double& imaginary)
+        {
+            const auto x = tangent / g, scale = 1.0 / (1.0 + x * x);
+            real = scale;
+            imaginary = -x * scale;
+        };
+
+        for (int b = 0; b < numBands; ++b)
+            for (int m = 0; m < bandPoints; ++m)
+                lowPassAt (pointTan[b][m], skirtAtRe[b][m], skirtAtIm[b][m]);
+
+        const auto corner = std::atan (g);
+
+        for (int m = 0; m < skirtPoints; ++m)
+        {
+            const auto tangent = std::tan (std::min (skirtPointRatio[m] * corner, 0.47 * pi));
+            lowPassAt (tangent, skirtLowRe[m], skirtLowIm[m]);
+            addedAt (current, tangent, skirtAddedRe[m], skirtAddedIm[m]);
+
+            for (int b = 0; b < numBands; ++b)
+            {
+                skirtHeldRe[b][m] = skirtHeldIm[b][m] = 0.0;
+
+                if (bandOn[b])
+                    bandDesign[b].held (tangent, skirtHeldRe[b][m], skirtHeldIm[b][m]);
+            }
+        }
     }
 
     /** Coefficients for the smoothed parameter values as they stand. */
@@ -1838,7 +1888,7 @@ private:
                       && std::isfinite (quick1[b]) && std::isfinite (quick[b]) && std::isfinite (recentPower[b])
                       && std::isfinite (own[b]) && std::isfinite (ceilingLevel[b]) && std::isfinite (middleLevel[b]);
 
-        healthy = healthy && std::isfinite (plainGain)
+        healthy = healthy && std::isfinite (plainGain) && std::isfinite (skirtWeight) && std::isfinite (skirtCut)
                   && std::isfinite (balanceLevel) && std::isfinite (balanceSlow) && std::isfinite (balance) && std::isfinite (heldBackDb);
 
         for (const auto value : { crushAverage1, crushAverage, crushQuick, crushSteady1, crushSteady, crushGain1, crushGain2, crushRecent, crushLong,
@@ -1846,7 +1896,7 @@ private:
             healthy = healthy && std::isfinite (value);
 
         for (auto* states : { &state1, &state2, &auditionState, &crushState, &crushHighPass,
-                              &bandState1, &bandState2, &bandEnergy, &bodyState1, &bodyState2, &bodyEnergy,
+                              &bandState1, &bandState2, &bandEnergy, &bodyState1, &bodyState2, &bodyEnergy, &skirtState,
                               &sheenState, &sheenLift1, &sheenLift2 })
         {
             for (auto& s : *states)
@@ -1865,6 +1915,7 @@ private:
         std::memcpy (bandWeight, bandWeightTarget, sizeof (bandWeight));
         std::memcpy (bandLowWeight, bandLowWeightTarget, sizeof (bandLowWeight));
         plainGain = plainGainTarget;
+        skirtWeight = skirtWeightTarget;
 
         if (ramping)
         {
@@ -2120,7 +2171,7 @@ private:
             holding = holding || kept[b] < 1.0 || ! same (cut[b], 0.0);
         }
 
-        holding = holding || hissShared > 0.0;
+        holding = holding || hissShared > 0.0 || ! same (skirtCut, 0.0);
 
         if (depth > 0.0 && holding)
         {
@@ -2151,6 +2202,7 @@ private:
         else
         {
             std::fill (std::begin (cut), std::end (cut), 0.0);
+            skirtCut = 0.0;
         }
 
         // The cuts as the bank realises them: the partial fractions of their product, a weight on each band's
@@ -2190,6 +2242,14 @@ private:
         bandLowPass = lowPass;
         plainGainTarget = static_cast<float> (shared);
         plainGainStep = (plainGainTarget - plainGain) / static_cast<float> (ticksEvery);
+
+        // The skirt: its low-pass runs while Smooth is (at all) on, and takes its cut of what the bank lets through.
+        skirtWeightTarget = static_cast<float> (skirtCut);
+        skirtWeightStep = (skirtWeightTarget - skirtWeight) / static_cast<float> (ticksEvery);
+        skirtRunning = depth > 0.0 || ! same (skirtWeight, 0.0f) || ! same (skirtWeightTarget, 0.0f);
+
+        if (! skirtRunning)
+            std::fill (skirtState.begin(), skirtState.end(), 0.0f);
 
         // For the interface: how much less is added because of Smooth, from the power added lately in each band
         // and what each band keeps with Smooth (without it, every band keeps all of it). Only while the meter has
@@ -2252,8 +2312,8 @@ private:
 
             for (int m = 0; m < bandPoints; ++m)
             {
-                zr[m] = 1.0;
-                zi[m] = 0.0;
+                zr[m] = 1.0 - skirtCut * skirtAtRe[b][m];
+                zi[m] = -skirtCut * skirtAtIm[b][m];
             }
 
             for (int other = 1; other < numBands; ++other)
@@ -2322,6 +2382,52 @@ private:
             }
 
             keptPower[b] = shared * shared * power / bandPoints;
+        }
+
+        // The skirt: the cut of its low-pass that brings its own frequencies, below the range, back to what the
+        // plain gain gives there (the bands' dips turn what is added there towards the dry signal's phase, and that
+        // would add MORE than the plain lift; its low-pass cut turns it back, and takes a little of it). Never a boost.
+        {
+            auto sumX = 0.0, sumD = 0.0, sumE = 0.0, aim = 0.0;
+
+            for (int m = 0; m < skirtPoints; ++m)
+            {
+                auto br = 1.0, bi = 0.0;
+
+                for (int k = 1; k < numBands; ++k)
+                {
+                    if (same (cut[k], 0.0))
+                        continue;
+
+                    const auto fr = 1.0 - cut[k] * skirtHeldRe[k][m], fi = -cut[k] * skirtHeldIm[k][m];
+                    const auto next = br * fr - bi * fi;
+                    bi = br * fi + bi * fr;
+                    br = next;
+                }
+
+                const auto ar = gain * skirtAddedRe[m], ai = gain * skirtAddedIm[m];
+                const auto pr = ar * br - ai * bi, pim = ar * bi + ai * br;
+                const auto er = 1.0 + pr, ei = pim;
+                const auto dr = pr * skirtLowRe[m] - pim * skirtLowIm[m], di = pr * skirtLowIm[m] + pim * skirtLowRe[m];
+                sumX += er * dr + ei * di;
+                sumD += dr * dr + di * di;
+                sumE += er * er + ei * ei;
+                aim += (1.0 + ar) * (1.0 + ar) + ai * ai;
+            }
+
+            auto c = 0.0;
+
+            if (sumD > 1.0e-18)
+            {
+                const auto discriminant = sumX * sumX - sumD * (sumE - aim);
+                c = discriminant > 0.0 ? (sumX - std::sqrt (discriminant)) / sumD : sumX / sumD;
+                c = juce::jlimit (0.0, skirtMost, c);
+            }
+
+            skirtCut += cutCoef * (c - skirtCut);
+
+            if (std::abs (skirtCut) < 1.0e-6)
+                skirtCut = 0.0;
         }
     }
 
@@ -2858,9 +2964,10 @@ private:
     {
         const auto perTick = static_cast<size_t> (ticksEvery);
         const auto count = static_cast<size_t> (length);
-        const auto commonStep = plainGainStep;
+        const auto commonStep = plainGainStep, skirtStep = skirtWeightStep;
+        const auto skirtA = skirtG / (1.0f + skirtG);
         float weight[numBands], lowWeight[numBands];
-        auto common = plainGain;
+        auto common = plainGain, skirt = skirtWeight;
 
         for (int channel = 0; channel < channels; ++channel)
         {
@@ -2880,7 +2987,9 @@ private:
             auto body1 = bodyState1[ch];
             auto body2 = bodyState2[ch];
             auto bodySum = bodyEnergy[ch];
+            auto skirtLow = skirtState[ch];
             common = plainGain;                                      // the same ramp for every channel
+            skirt = skirtWeight;
 
             for (size_t j = 0; j < count; ++j)
             {
@@ -2923,7 +3032,19 @@ private:
 
                 common += commonStep;
                 added[j] = common * (in + held);
+
+                if (skirtRunning)
+                {
+                    // the skirt: its cut of the one-pole low-pass of what the bank lets through
+                    const auto v = (added[j] - skirtLow) * skirtA;
+                    const auto low = v + skirtLow;
+                    skirtLow = low + v;
+                    skirt += skirtStep;
+                    added[j] -= skirt * low;
+                }
             }
+
+            skirtState[ch] = skirtLow;
 
             std::memcpy (bandState1.data() + ch * numBands, s1, sizeof (s1));
             std::memcpy (bandState2.data() + ch * numBands, s2, sizeof (s2));
@@ -2936,6 +3057,7 @@ private:
         std::memcpy (bandWeight, weight, sizeof (weight));
         std::memcpy (bandLowWeight, lowWeight, sizeof (lowWeight));
         plainGain = common;
+        skirtWeight = skirt;
     }
 
     //==============================================================================
@@ -3425,6 +3547,21 @@ private:
     double hissShared = 0.0;                    // what the plain gain withholds for a hard "s" below the range
     double curve[numBands] = {};                // the part of each band's lift the ceiling alone wants withheld
     double floorFor[numBands] = {};             // how far each band's cut may take the output under the dry signal
+
+    // The skirt (see the header): every band's design (for its held output on the skirt's frequencies), the skirt's
+    // corner (tan (pi f / sr), the sheen's high-pass corner as the lift stands), its low-pass on every band's
+    // frequencies and on its own, what the lift adds on its own and every band's held output there; its cut, its
+    // weight (interpolated per sample like the bands') and its low-pass's state for every channel
+    BandDesign bandDesign[numBands] = {};
+    float skirtG = 1.0f;
+    double skirtAtRe[numBands][bandPoints] = {}, skirtAtIm[numBands][bandPoints] = {};
+    double skirtLowRe[skirtPoints] = {}, skirtLowIm[skirtPoints] = {};
+    double skirtAddedRe[skirtPoints] = {}, skirtAddedIm[skirtPoints] = {};
+    double skirtHeldRe[numBands][skirtPoints] = {}, skirtHeldIm[numBands][skirtPoints] = {};
+    double skirtCut = 0.0;
+    float skirtWeight = 0.0f, skirtWeightTarget = 0.0f, skirtWeightStep = 0.0f;
+    bool skirtRunning = false;
+    std::vector<float> skirtState;
 
     // The bank's quick levels and every band's own usual level: what depends on the sample rate only ...
     double quickCoef[numBands] = {};
