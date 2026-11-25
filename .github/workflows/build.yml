@@ -180,7 +180,20 @@ jobs:
             index=$((index + 1))
           done
           test "$index" -eq 2
-          pkgbuild --root "$root" --component-plist "$plist" \
+
+          # After installing, make the system look at its Audio Units again, so that Logic Pro
+          # and GarageBand see Crème without a restart, and forget the receipt of the earlier,
+          # VST3-only package.
+          scripts="$RUNNER_TEMP/pkgscripts"
+          mkdir -p "$scripts"
+          printf '%s\n' '#!/bin/sh' \
+            '/usr/bin/killall -9 AudioComponentRegistrar > /dev/null 2>&1' \
+            '/usr/sbin/pkgutil --forget com.anymeans.creme.vst3 > /dev/null 2>&1' \
+            'exit 0' > "$scripts/postinstall"
+          chmod 755 "$scripts/postinstall"
+          cat "$scripts/postinstall"
+
+          pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" \
             --identifier com.anymeans.creme.pkg --version "$version" --install-location / "$pkg"
 
           # Prove it: install it on this machine and validate the installed copies. The copy

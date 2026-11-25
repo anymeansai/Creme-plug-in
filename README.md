@@ -76,7 +76,7 @@ Downloads are on the repository's **Releases** page, under **Assets**. Every suc
 
 ### macOS: installer
 
-Download `Creme-<version>-macOS.pkg` and open it. It installs the VST3 (`Creme.vst3`) into `/Library/Audio/Plug-Ins/VST3/` and the Audio Unit (`Creme.component`, for Logic Pro, GarageBand and other AU hosts) into `/Library/Audio/Plug-Ins/Components/`. Then rescan plug-ins in your DAW; Logic Pro and GarageBand pick up a new Audio Unit when they are next opened.
+Download `Creme-<version>-macOS.pkg` and open it. It installs the VST3 (`Creme.vst3`) into `/Library/Audio/Plug-Ins/VST3/` and the Audio Unit (`Creme.component`, for Logic Pro, GarageBand and other AU hosts) into `/Library/Audio/Plug-Ins/Components/`. Then rescan plug-ins in your DAW; Logic Pro and GarageBand pick up a new Audio Unit when they are next opened (if Crème does not appear, restart the Mac once).
 
 The installer is not notarised by Apple, so macOS will not open it with a double-click the first time. Either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
@@ -139,10 +139,11 @@ ctest --test-dir build -C Release --output-on-failure
 | `src/PluginProcessor.*` | The host-facing plug-in: parameters, state, bypass, latency. |
 | `tests/` | Engine tests. |
 | `reference/` | The design's reference implementation in Python, and the script that writes the test data. |
-| `tools/` | The interface snapshot tool. |
+| `tools/` | The interface snapshot tool, and the script that validates the installed Audio Unit with auval. |
 
 ## Licences
 
 - **JUCE 8** is dual-licensed: AGPLv3, or a commercial licence from JUCE. Distributing Crème without publishing its source under the AGPLv3 requires a JUCE licence.
 - The **VST3 SDK** bundled with JUCE is used under its own licence. VST is a trademark of Steinberg Media Technologies GmbH.
+- The **AudioUnitSDK** bundled with JUCE (used by the Audio Unit) is © Apple Inc., under the Apache License 2.0. Audio Units and Logic Pro are trademarks of Apple Inc.
 - The embedded fonts (Fraunces, Jost, Space Grotesk, DM Mono) are used under the SIL Open Font License 1.1; see `assets/fonts/OFL-*.txt`.

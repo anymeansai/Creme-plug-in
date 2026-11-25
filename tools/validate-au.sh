@@ -30,4 +30,13 @@ if [ "$listed" -ne 1 ]; then
 fi
 
 # shellcheck disable=SC2086
-exec auval -v $unit
+auval -v $unit || exit 1
+
+# The plug-in is universal. On an Apple Silicon Mac the check above loaded its arm64 half only,
+# so load the Intel half too, under Rosetta, where there is one. (auvaltool itself, so that the
+# choice of architecture is not left to the auval launcher.)
+if [ "$(uname -m)" = arm64 ] && arch -x86_64 /usr/bin/true 2> /dev/null; then
+    echo "Validating the Intel half under Rosetta."
+    # shellcheck disable=SC2086
+    arch -x86_64 /usr/bin/auvaltool -v $unit || exit 1
+fi
