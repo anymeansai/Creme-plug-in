@@ -175,7 +175,10 @@ jobs:
           cat "$plist"
           index=0
           while /usr/libexec/PlistBuddy -c "Print :$index:RootRelativeBundlePath" "$plist" > /dev/null 2>&1; do
-            /usr/libexec/PlistBuddy -c "Set :$index:BundleIsRelocatable false" "$plist"
+            # pkgbuild lists "relocatable" only for the kinds of bundle that can be relocated.
+            if /usr/libexec/PlistBuddy -c "Print :$index:BundleIsRelocatable" "$plist" > /dev/null 2>&1; then
+              /usr/libexec/PlistBuddy -c "Set :$index:BundleIsRelocatable false" "$plist"
+            fi
             /usr/libexec/PlistBuddy -c "Set :$index:BundleIsVersionChecked false" "$plist"
             index=$((index + 1))
           done
