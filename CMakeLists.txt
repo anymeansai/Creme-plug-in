@@ -23,7 +23,7 @@ endif()
 
 option(CREME_BUILD_TESTS "Build the DSP test runner" ON)
 option(CREME_BUILD_TOOLS "Build the headless UI snapshot tool" ON)
-option(CREME_COPY_PLUGIN_AFTER_BUILD "Copy the built plug-in into the user's VST3 folder" OFF)
+option(CREME_COPY_PLUGIN_AFTER_BUILD "Copy the built plug-in into the user's plug-in folders" OFF)
 option(CREME_ENABLE_LTO "Enable link-time optimisation in Release builds" ON)
 # Off: the plug-in works without a licence key, as test builds do. On: it passes the audio through
 # untouched and shows the key panel until this computer is activated (see docs/ACTIVATION.md).
@@ -80,13 +80,19 @@ endif()
 # ---------------------------------------------------------------------------
 # The plug-in
 # ---------------------------------------------------------------------------
+# VST3 everywhere; on Apple platforms also an Audio Unit (Logic Pro, GarageBand and other AU hosts).
+set(CREME_FORMATS VST3)
+if(APPLE)
+    list(APPEND CREME_FORMATS AU)
+endif()
+
 juce_add_plugin(Creme
     VERSION                     ${PROJECT_VERSION}
     COMPANY_NAME                "AnyMeans"
     BUNDLE_ID                   "com.anymeans.creme"
     PLUGIN_MANUFACTURER_CODE    Anym
     PLUGIN_CODE                 Crme
-    FORMATS                     VST3
+    FORMATS                     ${CREME_FORMATS}
     PRODUCT_NAME                "Creme"
     DESCRIPTION                 "High-frequency air enhancer"
     IS_SYNTH                    FALSE

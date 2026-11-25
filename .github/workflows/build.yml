@@ -16,7 +16,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -100,6 +100,21 @@ jobs:
             "./${{ matrix.pluginval_bin }}" "${args[@]}"
           fi
 
+      # Hosts find an Audio Unit through the system's registry, so it is validated from the
+      # user's Components folder: first with Apple's own auval (what Logic Pro runs), then
+      # with pluginval.
+      - name: Validate the Audio Unit
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          components="$HOME/Library/Audio/Plug-Ins/Components"
+          mkdir -p "$components"
+          rm -rf "$components/Creme.component"
+          ditto build/Creme_artefacts/Release/AU/Creme.component "$components/Creme.component"
+          bash tools/validate-au.sh
+          "./${{ matrix.pluginval_bin }}" --strictness-level 10 --validate-in-process \
+            --output-dir pluginval-logs --validate "$components/Creme.component"
+
       - name: Upload pluginval logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -119,6 +134,10 @@ jobs:
             codesign --force --sign - Creme.vst3
             codesign --verify --strict Creme.vst3
             ditto -c -k --keepParent Creme.vst3 "$GITHUB_WORKSPACE/dist/Creme-VST3-macOS.zip"
+            cd ../AU
+            codesign --force --sign - Creme.component
+            codesign --verify --strict Creme.component
+            ditto -c -k --keepParent Creme.component "$GITHUB_WORKSPACE/dist/Creme-AU-macOS.zip"
           elif [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "$GITHUB_WORKSPACE/dist/Creme-VST3-Windows.zip" Creme.vst3 > /dev/null
           else
@@ -132,7 +151,8 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
-      # A standard macOS installer that puts the plug-in in /Library/Audio/Plug-Ins/VST3.
+      # A standard macOS installer that puts the VST3 in /Library/Audio/Plug-Ins/VST3 and the
+      # Audio Unit in /Library/Audio/Plug-Ins/Components.
       # It is not signed with a Developer ID or notarised, so macOS asks before opening it.
       - name: Build macOS installer
         if: runner.os == 'macOS'
@@ -143,26 +163,40 @@ jobs:
           root="$RUNNER_TEMP/pkgroot"
           plist="$RUNNER_TEMP/components.plist"
           pkg="installer/Creme-$version-macOS.pkg"
-          mkdir -p "$root/Library/Audio/Plug-Ins/VST3" installer
+          mkdir -p "$root/Library/Audio/Plug-Ins/VST3" "$root/Library/Audio/Plug-Ins/Components" installer
           ditto build/Creme_artefacts/Release/VST3/Creme.vst3 "$root/Library/Audio/Plug-Ins/VST3/Creme.vst3"
+          ditto build/Creme_artefacts/Release/AU/Creme.component "$root/Library/Audio/Plug-Ins/Components/Creme.component"
           codesign --verify --strict "$root/Library/Audio/Plug-Ins/VST3/Creme.vst3"
+          codesign --verify --strict "$root/Library/Audio/Plug-Ins/Components/Creme.component"
 
-          # Always install into the system VST3 folder (never "relocate" onto a copy found
-          # elsewhere on the disk), and allow installing over a newer version.
+          # Always install into the system plug-in folders (never "relocate" onto a copy found
+          # elsewhere on the disk), and allow installing over a newer version. One entry per bundle.
           pkgbuild --analyze --root "$root" "$plist"
-          if /usr/libexec/PlistBuddy -c "Print :0:BundleIsRelocatable" "$plist" > /dev/null 2>&1; then
-            /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$plist"
-            /usr/libexec/PlistBuddy -c "Set :0:BundleIsVersionChecked false" "$plist"
-          fi
+          cat "$plist"
+          index=0
+          while /usr/libexec/PlistBuddy -c "Print :$index:RootRelativeBundlePath" "$plist" > /dev/null 2>&1; do
+            /usr/libexec/PlistBuddy -c "Set :$index:BundleIsRelocatable false" "$plist"
+            /usr/libexec/PlistBuddy -c "Set :$index:BundleIsVersionChecked false" "$plist"
+            index=$((index + 1))
+          done
+          test "$index" -eq 2
           pkgbuild --root "$root" --component-plist "$plist" \
-            --identifier com.anymeans.creme.vst3 --version "$version" --install-location / "$pkg"
+            --identifier com.anymeans.creme.pkg --version "$version" --install-location / "$pkg"
 
-          # Prove it: install it on this machine and validate the installed copy.
+          # Prove it: install it on this machine and validate the installed copies. The copy
+          # of the Audio Unit validated earlier is taken away first, so that the system finds
+          # the installed one.
+          rm -rf "$HOME/Library/Audio/Plug-Ins/Components/Creme.component"
           sudo installer -pkg "$pkg" -target /
           installed="/Library/Audio/Plug-Ins/VST3/Creme.vst3"
           test -f "$installed/Contents/MacOS/Creme"
           codesign --verify --strict "$installed"
           "./${{ matrix.pluginval_bin }}" --strictness-level 5 --validate-in-process --validate "$installed"
+          unit="/Library/Audio/Plug-Ins/Components/Creme.component"
+          test -f "$unit/Contents/MacOS/Creme"
+          codesign --verify --strict "$unit"
+          bash tools/validate-au.sh
+          "./${{ matrix.pluginval_bin }}" --strictness-level 5 --validate-in-process --validate "$unit"
 
       - name: Upload macOS installer
         if: runner.os == 'macOS'
@@ -205,13 +239,13 @@ jobs:
           test -f "dist/Creme-$version-macOS.pkg"
 
           cat > notes.md <<EOF
-          Crème $version, built from commit ${GITHUB_SHA::7}. VST3 only.
+          Crème $version, built from commit ${GITHUB_SHA::7}. VST3 and Audio Unit (AU).
 
-          **macOS:** download \`Creme-$version-macOS.pkg\` and open it. It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**. It installs into \`/Library/Audio/Plug-Ins/VST3\`.
+          **macOS:** download \`Creme-$version-macOS.pkg\` and open it. It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**. It installs the VST3 into \`/Library/Audio/Plug-Ins/VST3\` and the Audio Unit (for Logic Pro and GarageBand) into \`/Library/Audio/Plug-Ins/Components\`.
 
-          **Manual install:** download \`Creme-VST3-macOS.zip\`, unzip it and copy \`Creme.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\`. Windows and Linux builds are paused until the macOS version is finished.
+          **Manual install:** download \`Creme-VST3-macOS.zip\` or \`Creme-AU-macOS.zip\`, unzip it and copy \`Creme.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\`, or \`Creme.component\` into \`~/Library/Audio/Plug-Ins/Components\`. Windows and Linux builds are paused until the macOS version is finished.
 
-          Then rescan plug-ins in your DAW.
+          Then rescan plug-ins in your DAW (Logic Pro and GarageBand: quit and reopen).
           EOF
 
           # Never take the existing download away before the new one is up: an existing

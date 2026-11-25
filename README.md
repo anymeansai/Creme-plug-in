@@ -1,6 +1,6 @@
 # Crème
 
-A top-end plug-in (VST3) for a smooth, silky, "creamy" top on a mix, a master, a vocal or drums.
+A top-end plug-in (VST3, and Audio Unit on macOS) for a smooth, silky, "creamy" top on a mix, a master, a vocal or drums.
 
 Crème does the classic parallel "crushed top" trick inside one plug-in, on any track or straight on the master bus: there is no parallel bus to set up. It takes the top of the track (the **Range**, 4–16 kHz to start with), crushes its spiky peaks like a very fast limiter, and blends that smooth copy under the original. The top gets fuller and silkier without getting harsher, and the transients of the original stay as they were, where simply boosting the top with an EQ tends to sound thin, harsh or noisy.
 
@@ -76,7 +76,7 @@ Downloads are on the repository's **Releases** page, under **Assets**. Every suc
 
 ### macOS: installer
 
-Download `Creme-<version>-macOS.pkg` and open it. It installs `Creme.vst3` into `/Library/Audio/Plug-Ins/VST3/`. Then rescan plug-ins in your DAW.
+Download `Creme-<version>-macOS.pkg` and open it. It installs the VST3 (`Creme.vst3`) into `/Library/Audio/Plug-Ins/VST3/` and the Audio Unit (`Creme.component`, for Logic Pro, GarageBand and other AU hosts) into `/Library/Audio/Plug-Ins/Components/`. Then rescan plug-ins in your DAW; Logic Pro and GarageBand pick up a new Audio Unit when they are next opened.
 
 The installer is not notarised by Apple, so macOS will not open it with a double-click the first time. Either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
@@ -90,12 +90,15 @@ Download `Creme-VST3-macOS.zip`, `Creme-VST3-Windows.zip` or `Creme-VST3-Linux.z
 | Windows | `C:\Program Files\Common Files\VST3\` |
 | Linux | `~/.vst3/` |
 
-Then rescan plug-ins in your DAW.
+For the Audio Unit (macOS), download `Creme-AU-macOS.zip`, unzip it, and copy `Creme.component` to `~/Library/Audio/Plug-Ins/Components/`.
+
+Then rescan plug-ins in your DAW. Logic Pro and GarageBand check a new Audio Unit when they are next opened; if Crème does not appear, restart the Mac once.
 
 On macOS a manually copied plug-in keeps the download quarantine flag. If the DAW refuses to load it, clear the flag once:
 
 ```sh
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Creme.vst3
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Creme.component
 ```
 
 ## Build from source
@@ -107,7 +110,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ```
 
-The plug-in is written to `build/Creme_artefacts/Release/VST3/Creme.vst3`. Add `-DCREME_COPY_PLUGIN_AFTER_BUILD=ON` to install it into your VST3 folder after each build.
+The plug-in is written to `build/Creme_artefacts/Release/VST3/Creme.vst3` and, on macOS, also to `build/Creme_artefacts/Release/AU/Creme.component`. Add `-DCREME_COPY_PLUGIN_AFTER_BUILD=ON` to install it into your plug-in folders after each build.
 
 On Linux, install the JUCE dependencies first:
 
