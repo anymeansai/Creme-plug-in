@@ -80,6 +80,12 @@ Download `Creme-<version>-macOS.pkg` and open it. It installs the VST3 (`Creme.v
 
 The installer is not notarised by Apple, so macOS will not open it with a double-click the first time. Either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
+### Windows: installer
+
+Download `Creme-<version>-Windows-Setup.exe` and run it. It installs `Creme.vst3` into `C:\Program Files\Common Files\VST3\`, where every Windows host looks. Then rescan plug-ins in your DAW. To remove it, use **Settings > Apps > Installed apps > Crème**.
+
+The installer is not code-signed, so Windows may show "Windows protected your PC" the first time. Click **More info**, then **Run anyway**.
+
 ### Manual install (any system)
 
 Download `Creme-VST3-macOS.zip`, `Creme-VST3-Windows.zip` or `Creme-VST3-Linux.zip`, unzip it, and copy `Creme.vst3` to:

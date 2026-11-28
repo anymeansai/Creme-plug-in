@@ -26,13 +26,12 @@ jobs:
             cmake_args: '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
             pluginval_zip: pluginval_macOS.zip
             pluginval_bin: pluginval.app/Contents/MacOS/pluginval
-          # Windows and Linux are switched off until the macOS version is right.
-          # Uncomment these two entries to build them again; everything else is ready.
-          # - name: Windows
-          #   os: windows-2022
-          #   cmake_args: ''
-          #   pluginval_zip: pluginval_Windows.zip
-          #   pluginval_bin: pluginval.exe
+          - name: Windows
+            os: windows-2022
+            cmake_args: ''
+            pluginval_zip: pluginval_Windows.zip
+            pluginval_bin: pluginval.exe
+          # Linux is switched off. Uncomment this entry to build it again.
           # - name: Linux
           #   os: ubuntu-22.04
           #   cmake_args: ''
@@ -222,13 +221,56 @@ jobs:
           path: installer/*.pkg
           if-no-files-found: error
 
+      # A standard Windows installer (Inno Setup, preinstalled on the runner) that puts the
+      # VST3 in C:\Program Files\Common Files\VST3. It is not code-signed, so Windows
+      # SmartScreen asks before running it.
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^project(Creme VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          iscc=""
+          for candidate in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe"; do
+            if [ -f "$candidate" ]; then iscc="$candidate"; break; fi
+          done
+          if [ -z "$iscc" ]; then
+            choco install innosetup --no-progress -y
+            iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          fi
+          mkdir -p installer-out
+          # Git Bash would rewrite arguments that start with a slash; these are Windows switches.
+          export MSYS2_ARG_CONV_EXCL='*'
+          "$iscc" "/DAppVersion=$version" \
+            "/DSourceDir=$(cygpath -w "$GITHUB_WORKSPACE/build/Creme_artefacts/Release/VST3")" \
+            "/DOutputDir=$(cygpath -w "$GITHUB_WORKSPACE/installer-out")" \
+            "$(cygpath -w "$GITHUB_WORKSPACE/installer/Creme.iss")"
+          setup="installer-out/Creme-$version-Windows-Setup.exe"
+          test -f "$setup"
+
+          # Prove it: install it silently on this machine and validate the installed copy.
+          "./$setup" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$(cygpath -w "$GITHUB_WORKSPACE/installer-out/install.log")"
+          installed="/c/Program Files/Common Files/VST3/Creme.vst3"
+          test -f "$installed/Contents/x86_64-win/Creme.vst3"
+          "./${{ matrix.pluginval_bin }}" --strictness-level 5 --validate-in-process --validate "$(cygpath -w "$installed")"
+
+      - name: Upload Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Creme-Installer-Windows
+          path: installer-out/*.exe
+          if-no-files-found: error
+
   # Publishes the builds on the repository's Releases page, so they can be downloaded
   # from a browser. Each successful build of a branch updates the release for the
   # current version (the version number in CMakeLists.txt).
   release:
     name: Publish release
     needs: build
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'branch'
+    # Publishes even if one platform failed, so that a Windows problem never holds back the
+    # macOS download (and the other way round); whatever was built goes up.
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'branch' }}
     timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
@@ -252,14 +294,18 @@ jobs:
           test -n "$version"
           tag="v$version"
           ls -l dist
-          test -f "dist/Creme-$version-macOS.pkg"
+          if [ ! -f "dist/Creme-$version-macOS.pkg" ]; then echo "::warning::No macOS installer in this build."; fi
+          if [ ! -f "dist/Creme-$version-Windows-Setup.exe" ]; then echo "::warning::No Windows installer in this build."; fi
+          ls dist/* > /dev/null
 
           cat > notes.md <<EOF
           Crème $version, built from commit ${GITHUB_SHA::7}. VST3 and Audio Unit (AU).
 
           **macOS:** download \`Creme-$version-macOS.pkg\` and open it. It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**. It installs the VST3 into \`/Library/Audio/Plug-Ins/VST3\` and the Audio Unit (for Logic Pro and GarageBand) into \`/Library/Audio/Plug-Ins/Components\`.
 
-          **Manual install:** download \`Creme-VST3-macOS.zip\` or \`Creme-AU-macOS.zip\`, unzip it and copy \`Creme.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\`, or \`Creme.component\` into \`~/Library/Audio/Plug-Ins/Components\`. Windows and Linux builds are paused until the macOS version is finished.
+          **Windows:** download \`Creme-$version-Windows-Setup.exe\` and run it. It is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**. It installs the VST3 into \`C:\\Program Files\\Common Files\\VST3\`.
+
+          **Manual install:** download \`Creme-VST3-macOS.zip\`, \`Creme-AU-macOS.zip\` or \`Creme-VST3-Windows.zip\`, unzip it and copy \`Creme.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\` (Windows: \`C:\\Program Files\\Common Files\\VST3\`), or \`Creme.component\` into \`~/Library/Audio/Plug-Ins/Components\`.
 
           Then rescan plug-ins in your DAW (Logic Pro and GarageBand: quit and reopen).
           EOF
@@ -271,10 +317,18 @@ jobs:
             gh release upload "$tag" dist/* --clobber
 
             # Files left over from a build that made more than this one does are out of
-            # date: take them off.
+            # date: take them off. A platform that did not build this time keeps its files.
             for asset in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
               if [ ! -e "dist/$asset" ]; then
-                gh release delete-asset "$tag" "$asset" --yes
+                platform=""
+                case "$asset" in
+                  *macOS*) platform=macOS ;;
+                  *Windows*) platform=Windows ;;
+                  *Linux*) platform=Linux ;;
+                esac
+                if [ -z "$platform" ] || ls dist/*"$platform"* > /dev/null 2>&1; then
+                  gh release delete-asset "$tag" "$asset" --yes
+                fi
               fi
             done
 
