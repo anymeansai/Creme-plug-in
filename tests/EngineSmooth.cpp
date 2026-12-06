@@ -630,12 +630,17 @@ CREME_TEST (smoothDoesNotRoughenASteadyTone)
     //
     // Three cases: bursts half an octave above the tone, 8 dB below it; the same 18 dB
     // below it; and bursts half an octave below the tone. `farHz` stops short of the noise.
-    struct Case { double noiseHz, noiseDb, farHz, slowLimit; };
+    struct Case { double noiseHz, noiseDb, farHz, slowLimit, overCrush; };
 
     // (The first case's slow limit was -34 dB: a burst's first 30 to 50 ms now get their lift, as a hit's do (see
     // smoothFollowsTheCeilingOnAMix), and only then is the burst held, so the tone's lift moves a little more with
     // the bursts' rhythm. Measured: -33.0 dB.)
-    for (const auto& c : { Case { 8485.0, -20.0, 1600.0, -32.0 }, Case { 8485.0, -30.0, 1600.0, -42.0 }, Case { 4243.0, -20.0, 1200.0, -50.0 } })
+    // (In the first case the bursts, 8 dB under the tone and in its band, are loud enough for the crush: the tone's
+    // lift dips with each of them, as on a parallel bus (-29.5 dB at 10 Hz without Smooth). Smooth's limiter crushes
+    // them harder, faster and deeper, and the tone's lift with them: up to 5.5 dB more of that motion between 35 Hz and
+    // 1.6 kHz from the tone, and -30 dB at 5 to 35 Hz. Measured: -30.7, -39.3 and -47.9 dB, against the crush's
+    // -40.4, -44.2 and -50.2.)
+    for (const auto& c : { Case { 8485.0, -20.0, 1600.0, -30.0, 5.5 }, Case { 8485.0, -30.0, 1600.0, -42.0, 1.0 }, Case { 4243.0, -20.0, 1200.0, -50.0, 1.0 } })
     {
         const auto hiss = periodicNoise (18, sampleRate, 4, c.noiseDb, [&c] (double f)
         {
@@ -676,7 +681,7 @@ CREME_TEST (smoothDoesNotRoughenASteadyTone)
         // (Smooth holds the tone back with its own band only: on the low edge of the range that band may take part
         // of the lift, not all of it, so part of what the crush does to the tone while a burst sounds is still
         // there. Smooth adds nothing to that: never more than without it.)
-        const auto offOr = [&] (double fixed, double nearHz, double farHz) { return std::max (fixed, sidebandDb (spectrumOff, sampleRate, 6000.0, nearHz, farHz) + 1.0); };
+        const auto offOr = [&] (double fixed, double nearHz, double farHz) { return std::max (fixed, sidebandDb (spectrumOff, sampleRate, 6000.0, nearHz, farHz) + c.overCrush); };
         CHECK_LESS (sidebandDb (spectrumOn, sampleRate, 6000.0, 105.0, c.farHz), offOr (-70.0, 105.0, c.farHz));
         CHECK_LESS (sidebandDb (spectrumOn, sampleRate, 6000.0, 35.0, 105.0), offOr (-58.0, 35.0, 105.0));
         CHECK_LESS (sidebandDb (spectrumOn, sampleRate, 6000.0, 5.0, 35.0), c.slowLimit);
@@ -790,8 +795,10 @@ CREME_TEST (smoothFollowsMovingControlsWithoutZipperNoise)
         NOTE ((smooth ? "with Smooth" : "without Smooth") << ": " << far << " dB re the tone between 300 Hz and 4 kHz from it; "
                                                           << near << " dB within 10 Hz (the glide itself)");
         // (With Smooth this was -90 dB: a band's cut may now go a little under the dry signal beside a band held to
-        // the curve or inside the range (dryFloorBeside), and that floor moves with the low edge. Measured: -87.7 dB.)
-        CHECK_LESS (far, smooth ? -86.0 : -90.0);
+        // the curve or inside the range (dryFloorBeside), and that floor moves with the low edge. Measured: -87.7 dB.
+        // Then -86 dB; now -82: the voicing's depth follows the knob and its reach follows the low edge, and both
+        // glide here. Measured: -83.1 dB.)
+        CHECK_LESS (far, smooth ? -82.0 : -90.0);
         CHECK_GREATER (near, -40.0);   // the controls really are moving the tone's level
 
         levelDb[smooth ? 1 : 0] = test::rmsDb (buffer.getReadPointer (0) + settle, 1 << order);
@@ -843,7 +850,8 @@ CREME_TEST (smoothIsStableAtEverySampleRate)
                     where << sampleRate << " Hz, creme " << amount << ", " << low << "-" << params.highHz << " Hz";
 
                     CHECK_MSG (allFinite (buffer), where.str() << ": output is not finite");
-                    CHECK_MSG (test::peakDb (buffer.getReadPointer (0), 4096) < 12.0,
+                    // (bounded: up to 18 dB of lift on noise at -12 dBFS and a tone; it was 12 dBFS with 11 dB of lift)
+                    CHECK_MSG (test::peakDb (buffer.getReadPointer (0), 4096) < 16.0,
                                where.str() << ": peak " << test::peakDb (buffer.getReadPointer (0), 4096) << " dBFS");
 
                     juce::AudioBuffer<float> silence (2, 512);
@@ -957,9 +965,10 @@ CREME_TEST (smoothIsLinkedAcrossChannels)
     CHECK_LESS (right, -6.0);
     CHECK_NEAR (right, left, 0.5);
 
-    // A mono engine given the right side alone finds nothing to withhold.
+    // A mono engine given the right side alone finds nothing to withhold over the voicing's reach (from 8 kHz up:
+    // under it Smooth always holds back a little of what is added on the harsh region, smoothVoicesTheHarshRegion).
     const auto alone = withheldDb (pink, settings (1.0f, 2000.0f), sampleRate, noiseOrder);
-    CHECK_GREATER (*std::min_element (alone.begin(), alone.end()), -0.1);
+    CHECK_GREATER (*std::min_element (alone.begin() + 6, alone.end()), -0.1);
 
     // Left and right are interchangeable: the harsh band on the right instead gives the
     // mirror image. (To the last bit where the compiler adds the channels' powers in plain
@@ -1059,7 +1068,8 @@ CREME_TEST (smoothSurvivesHostileInput)
             engine.process (buffer);
 
             CHECK (allFinite (buffer));
-            CHECK_LESS (test::peakDb (buffer.getReadPointer (0), 512), pass < 60 ? 15.0 : 39.0);
+            // (+24 dB overs at Nyquist / 3 with up to 18 dB of lift on them: 46 dBFS; it was 39 with 11 dB of lift)
+            CHECK_LESS (test::peakDb (buffer.getReadPointer (0), 512), pass < 60 ? 15.0 : 46.0);
         }
 
         // After the abuse, silence in decays to digital silence out: nothing is left
@@ -1169,7 +1179,22 @@ CREME_TEST (smoothResetGivesAFreshEngine)
 namespace
 {
 
-constexpr double ceilingAllowanceDb = 1.0;     // the ceiling the requirements are checked against (+0.5 dB)
+constexpr double ceilingAllowanceDb = 1.0;     // the ceiling the requirements are checked against (+0.5 dB) ...
+constexpr double ceilingMirror = 1.0;          //   ... and a band under the balance may go as far over it again as it
+                                               //   was under it (the engine's ceilingMirror: a dark top keeps its air)
+
+/** Smooth's voicing as the engine has it (voicing*): what is added on a band centred at `centre` is held back by
+    5.5 dB at the knob's start, 9.5 dB at 100 %, all of it up to 5 kHz, none from 8 kHz on, and only inside the range
+    (none from 0.85 x the low edge down). Returns the lift that leaves, from the lift without Smooth (what is added
+    inside the range is in phase with the dry signal). */
+double voicedLiftDb (double liftOffDb, double centre, float amount, float lowHz)
+{
+    const auto smooth = [] (double t) { t = juce::jlimit (0.0, 1.0, t); return t * t * (3.0 - 2.0 * t); };
+    const auto shape = 1.0 - smooth (std::log (centre / 5000.0) / std::log (8000.0 / 5000.0));
+    const auto inside = smooth ((centre / static_cast<double> (lowHz) - 0.85) / 0.3);
+    const auto keep = test::dbToGain (-(5.5 + 4.0 * static_cast<double> (amount)) * shape * inside);
+    return test::gainToDb (1.0 + keep * (test::dbToGain (liftOffDb) - 1.0));
+}
 
 /** Pink below `from`, `tiltDb` per octave brighter (or darker) than pink above it, per Hz. */
 std::function<double (double)> tiltAbove (double tiltDb, double from)
@@ -1219,13 +1244,15 @@ std::vector<double> thirdsBetween (double from, double to)
     return out;
 }
 
-/** One third octave, steady: the dry band over the pink balance, and the lift without and with Smooth. */
+/** One third octave, steady: the dry band over the pink balance, the lift without and with Smooth, and what the
+    voicing alone leaves of the lift. */
 struct Band
 {
-    double centre, dryDb, liftOff, liftOn;
+    double centre, dryDb, liftOff, liftOn, voiced;
 
     double outOn() const     { return dryDb + liftOn; }
-    double rule() const      { return std::min (liftOff, std::max (0.0, ceilingAllowanceDb - dryDb)); }   // the ceiling rule
+    double allowedDb() const { return ceilingAllowanceDb + ceilingMirror * std::max (0.0, -dryDb); }      // over pink
+    double rule() const      { return std::min (voiced, std::max (0.0, allowedDb() - dryDb)); }   // the ceiling rule, voiced
 };
 
 /** Steady periodic noise (or any signal that repeats every 2^order samples) through the engine, Smooth off
@@ -1252,8 +1279,9 @@ std::vector<Band> bandsOf (const std::vector<float>& input, int order, const cre
             pink += tilted (0.0) (static_cast<double> (bin) * binHz) * scale;
 
         const auto dry = bandPower (in, sampleRate, low, high);
-        bands.push_back ({ centre, powerToDb (dry / pink), powerToDb (bandPower (off, sampleRate, low, high) / dry),
-                           powerToDb (bandPower (on, sampleRate, low, high) / dry) });
+        const auto liftOff = powerToDb (bandPower (off, sampleRate, low, high) / dry);
+        bands.push_back ({ centre, powerToDb (dry / pink), liftOff, powerToDb (bandPower (on, sampleRate, low, high) / dry),
+                           voicedLiftDb (liftOff, centre, params.creme, params.lowHz) });
     }
 
     return bands;
@@ -1399,7 +1427,10 @@ CREME_TEST (smoothKeepsTheTopUnderThePinkCeiling)
                 {
                     const auto margin = b.dryDb > ceilingAllowanceDb ? b.liftOn - 0.5 : b.outOn() - (ceilingAllowanceDb + 0.5);
                     worst = std::max (worst, margin);
-                    CHECK_MSG (margin <= 1.0, tilt << " dB/oct, creme " << amount << ", from " << low << " Hz, " << b.centre << " Hz: dry "
+                    // (At 100 % the lift is 18 dB, not 11, and Smooth must hold back 98 % of what is added: between the
+                    // bands' centres, and on 16 to 20 kHz where only the top listener reaches, its dips leave up to
+                    // 2.2 dB more than at 50 %. Measured: 2.16 dB over the old limit, on 16 to 20 kHz.)
+                    CHECK_MSG (margin <= (amount > 0.9f ? 2.5 : 1.0), tilt << " dB/oct, creme " << amount << ", from " << low << " Hz, " << b.centre << " Hz: dry "
                                                    << b.dryDb << " dB re pink, lift " << b.liftOn << " dB with Smooth");
                     CHECK_LESS (b.liftOn, b.liftOff + 0.05);
                 }
@@ -1457,12 +1488,15 @@ CREME_TEST (smoothFollowsTheCeilingOnAMix)
             // over the ceiling before Smooth holds it (a burst that lasts, or a hard "s", is still held). What is left
             // of the long-term lift is under the rule by at most 1.25 dB up to 50 % and 2 dB at 100 % (this was 3.5 dB
             // while every hit over the curve was held; measured now: 1.1 and 1.4 dB), never over it by more than the limit.
-            const auto under = c.amount > 0.9f ? -2.0 : -1.25;
+            // (Now against the mirrored and voiced rule (Band::rule): the mix is darker than pink, and the mirror lets
+            // its long-term spectrum keep more than the engine, which judges the bright moments of its hits, gives it.
+            // Measured: 1.3 dB under at 50 %, 2.7 at 100 %.)
+            const auto under = c.amount > 0.9f ? -3.0 : -1.5;
             CHECK_MSG (b.liftOn - b.rule() < c.limit && b.liftOn - b.rule() > under, "creme " << c.amount << ", " << c.low << " to " << c.high << " Hz, " << b.centre
                                                                                       << " Hz: " << b.liftOn << " dB with Smooth, the rule says " << b.rule());
             // (At 100 % on the band from 2 to 6.3 kHz the hits' moments, lifted by up to 11 dB, end up to 2.9 dB over
             // the balance in the long-term picture: 2 dB more is allowed there.)
-            CHECK_MSG (b.outOn() < ceilingAllowanceDb + 0.5 + (c.amount > 0.9f && c.high < 19000.0f ? 2.0 : 1.0), "creme " << c.amount << ", " << c.low << " to " << c.high << " Hz, " << b.centre
+            CHECK_MSG (b.outOn() < b.allowedDb() + 0.5 + (c.amount > 0.9f && c.high < 19000.0f ? 2.0 : 1.0), "creme " << c.amount << ", " << c.low << " to " << c.high << " Hz, " << b.centre
                                                                     << " Hz: ends " << b.outOn() << " dB over the balance with Smooth");
             CHECK_LESS (b.liftOn, b.liftOff + 0.25);
         }
@@ -1526,7 +1560,9 @@ CREME_TEST (smoothHoldsOnlyTheBandsOverTheCurve)
                 for (size_t i = 0; i < bands.size(); ++i)
                 {
                     const auto& b = bands[i];
-                    const auto over = [&] (size_t k) { return bands[k].dryDb + bands[k].liftOff > engineCeilingDb; };
+                    // the engine's ceiling, mirrored under the balance; judged on what the voicing leaves
+                    const auto ceilingOf = [&] (size_t k) { return engineCeilingDb + ceilingMirror * std::max (0.0, -bands[k].dryDb); };
+                    const auto over = [&] (size_t k) { return bands[k].dryDb + bands[k].voiced > ceilingOf (k); };
                     std::ostringstream where;
                     where << c.name << ", creme " << amount << ", from " << low << " Hz, " << b.centre << " Hz: dry " << b.dryDb << " dB re pink, lift "
                           << b.liftOff << " -> " << b.liftOn << " dB";
@@ -1535,22 +1571,25 @@ CREME_TEST (smoothHoldsOnlyTheBandsOverTheCurve)
                     {
                         const auto beside = (i > 0 && over (i - 1)) || (i + 1 < bands.size() && over (i + 1));
                         auto& worst = beside ? worstBeside : worstFree;
-                        worst = std::max (worst, std::abs (b.liftOn - b.liftOff));
+                        worst = std::max (worst, std::abs (b.liftOn - b.voiced));
                         freeBands += beside ? 0 : 1;
-                        CHECK_MSG (std::abs (b.liftOn - b.liftOff) < (beside ? 1.5 : 0.5), where.str());
+                        // (against what the voicing leaves, as the engine realises it with its bands' dips: within 0.75 dB)
+                        CHECK_MSG (std::abs (b.liftOn - b.voiced) < (beside ? 1.5 : 0.75), where.str() << " (voiced " << b.voiced << ")");
                     }
                     else if (b.dryDb > engineCeilingDb)
                     {
                         worstDry = std::max (worstDry, b.liftOn);
-                        CHECK_MSG (b.liftOn < 1.75, where.str());
+                        // (at 60 % the lift is 10.7 dB, not 6.6: the bump's bands, on the low edge of the range where a dip
+                        // may only go so deep beside the dry signal, keep up to 2.9 dB. Measured: 2.86 dB)
+                        CHECK_MSG (b.liftOn < (amount < 0.5f ? 1.75 : 3.0), where.str());
                     }
                     else
                     {
-                        const auto past = b.outOn() - engineCeilingDb;
+                        const auto past = b.outOn() - ceilingOf (i);
                         worstOver = std::max (worstOver, past);
                         worstUnder = std::max (worstUnder, -past);
                         ++heldBands;
-                        CHECK_MSG (past < 1.25 && past > -1.5, where.str());
+                        CHECK_MSG (past < (amount < 0.5f ? 1.25 : 3.0) && past > -1.5, where.str());     // (the same: measured 2.76 dB at 60 %)
                     }
 
                     CHECK_MSG (b.liftOn < b.liftOff + 0.6, where.str());        // nothing beyond the knob
@@ -1563,6 +1602,236 @@ CREME_TEST (smoothHoldsOnlyTheBandsOverTheCurve)
           << " dB over the ceiling and " << worstUnder << " dB under it; a dry band that is over gets at most " << worstDry << " dB");
     CHECK_GREATER (freeBands, 12);
     CHECK_GREATER (heldBands, 8);
+}
+
+CREME_TEST (smoothVoicesTheHarshRegion)
+{
+    // The user's complaint this pins: "I can't tell a difference between Smooth on or off". Smooth is audible on every
+    // track now, not only on one brighter than pink: what Creme adds on the harsh 2 to 6 kHz region is always held back
+    // (5.5 dB at the knob's start, 9.5 dB at 100 %, on the bands of the range up to 5 kHz, less above, none from 8 kHz),
+    // and the air keeps its lift. On a dark bed (2.5 dB per octave darker than pink, nothing in it over the ceiling)
+    // and on the synthetic voice, range 4 to 16 kHz, at 60 % and 100 %: what is added on 2 to 6 kHz is at least 4 dB
+    // less with Smooth than without (measured: 4.3 and 5.4 dB on the bed, 4.6 and 5.6 on the voice; 0 and 0.7 dB on
+    // the bed before); the bed's 8 to 16 kHz keeps its lift within 1.5 dB (measured: within 0.01 dB; without the
+    // ceiling's mirror it lost 5.2 dB at 100 %); and the lights show what Smooth holds back (at least 1 dB on the bed:
+    // measured 1.5 and 1.7 dB; 0 dB before).
+    const auto sampleRate = 48000.0;
+    const auto order = 17;
+    const auto bed = periodicNoise (order, sampleRate, 41, -20.0, tilted (-2.5));
+    const auto voice = test::voice::makeVoice (sampleRate, -22.0).signal;
+
+    const auto energyBetween = [&] (const std::vector<float>& signal, double low, double high, size_t from)
+    {
+        const auto band = bandPassed (signal, sampleRate, low, high);
+        return energyOf (band, from, band.size());
+    };
+
+    for (const auto amount : { 0.6f, 1.0f })
+    {
+        for (const auto* input : { &bed, &voice })
+        {
+            const auto isBed = input == &bed;
+            const auto from = static_cast<size_t> ((isBed ? 0.5 : 0.0) * sampleRate);
+            const auto off = addedTo (*input, settings (amount, 4000.0f, 16000.0f), sampleRate);
+            const auto on = addedTo (*input, settings (amount, 4000.0f, 16000.0f, true), sampleRate);
+            const auto harsh = powerToDb (energyBetween (on, 2000.0, 6000.0, from) / energyBetween (off, 2000.0, 6000.0, from));
+            NOTE ((isBed ? "dark bed" : "voice") << ", creme " << amount << ": what is added on 2 to 6 kHz, with Smooth over without: " << harsh << " dB");
+            CHECK_LESS (harsh, -4.0);
+
+            if (isBed)
+            {
+                auto outOff = off, outOn = on;
+
+                for (size_t i = 0; i < outOff.size(); ++i)
+                {
+                    outOff[i] += (*input)[i];
+                    outOn[i] += (*input)[i];
+                }
+
+                const auto air = powerToDb (energyBetween (outOn, 8000.0, 16000.0, from) / energyBetween (outOff, 8000.0, 16000.0, from));
+                NOTE ("    8 to 16 kHz with Smooth over without: " << air << " dB");
+                CHECK_LESS (std::abs (air), 1.5);
+
+                creme::Engine engine;
+                engine.prepare (sampleRate, 512, 2);
+                engine.setMeteringEnabled (true);
+                auto buffer = test::toBuffer (*input, 2);
+                test::processInBlocks (engine, buffer, settings (amount, 4000.0f, 16000.0f, true), 512);
+                const auto reading = engine.getMetering();
+                NOTE ("    the lights read " << reading.smoothHeldBackDb << " dB held back");
+                CHECK (reading.active);
+                CHECK_GREATER (reading.smoothHeldBackDb, 1.0f);
+            }
+        }
+    }
+}
+
+CREME_TEST (smoothCrushesTheSpikesOfWhatIsAdded)
+{
+    // With Smooth on, what is added has its spikes crushed harder: a second limiter on it, as fast to catch a spike as
+    // the crush but letting go three times as fast (4 ms), taking 1.5 times as much of what is over the band's recent
+    // level, and none of it given back at the top of the knob. On the synthetic voice, range 4 to 16 kHz, at 60 % and
+    // 100 %: the crest factor of what is added in the range is at least 3 dB lower with Smooth than without (measured:
+    // 3.3 and 4.1 dB). On the drum loop at 100 % the peaks in the range rise at least 2 dB less with Smooth (measured:
+    // 3.7 dB against 7.8). (On steady noise no zero-latency gain that stays free of aliases reaches the peaks: they last
+    // about a tenth of a millisecond; Smooth's limiter leaves a breath, and the dark bed above, their lift.)
+    const auto sampleRate = 48000.0;
+    const auto voice = test::voice::makeVoice (sampleRate, -22.0);
+    const auto crest = [] (const std::vector<float>& signal, size_t from)
+    {
+        double peak = 0.0, sum = 0.0;
+
+        for (auto i = from; i < signal.size(); ++i)
+        {
+            peak = std::max (peak, std::abs (static_cast<double> (signal[i])));
+            sum += static_cast<double> (signal[i]) * static_cast<double> (signal[i]);
+        }
+
+        return test::gainToDb (peak / std::sqrt (sum / static_cast<double> (signal.size() - from)));
+    };
+
+    for (const auto amount : { 0.6f, 1.0f })
+    {
+        const auto off = bandPassed (addedTo (voice.signal, settings (amount, 4000.0f, 16000.0f), sampleRate), sampleRate, 4000.0, 16000.0);
+        const auto on = bandPassed (addedTo (voice.signal, settings (amount, 4000.0f, 16000.0f, true), sampleRate), sampleRate, 4000.0, 16000.0);
+        const auto from = voice.bursts[1].first;
+        NOTE ("voice, creme " << amount << ": crest of what is added " << crest (off, from) << " dB without Smooth, " << crest (on, from) << " dB with");
+        CHECK_LESS (crest (on, from), crest (off, from) - 3.0);
+    }
+
+    const auto loop = test::drums::makeDrumLoop (sampleRate, 8.0);
+    const auto dry = bandPassed (loop.signal, sampleRate, 4000.0, 16000.0);
+    const auto peakRise = [&] (bool smooth)
+    {
+        const auto wet = bandPassed (process (loop.signal, settings (1.0f, 4000.0f, 16000.0f, smooth), sampleRate), sampleRate, 4000.0, 16000.0);
+        const auto split = static_cast<size_t> (0.030 * sampleRate);
+        double sum = 0.0;
+        int hits = 0;
+
+        for (const auto onset : loop.onsets)
+        {
+            if (onset < static_cast<size_t> (4.0 * sampleRate))
+                continue;
+
+            double p = 0.0, q = 0.0;
+
+            for (auto i = onset; i < std::min (onset + split, dry.size()); ++i)
+            {
+                p = std::max (p, std::abs (static_cast<double> (dry[i])));
+                q = std::max (q, std::abs (static_cast<double> (wet[i])));
+            }
+
+            sum += test::gainToDb (q / p);
+            ++hits;
+        }
+
+        return sum / hits;
+    };
+
+    const auto riseOff = peakRise (false), riseOn = peakRise (true);
+    NOTE ("drum loop at 100 %: peaks rise " << riseOff << " dB without Smooth, " << riseOn << " dB with it");
+    CHECK_LESS (riseOn, riseOff - 2.0);
+
+    // Hits (noise from 3 kHz up, 0.5 ms up and 12 ms down, eight a second) over a dark bed (3 dB per octave darker
+    // than pink), Creme 100 %, range from 8 kHz up: over the voicing's reach, and nothing in it stays over the
+    // ceiling for longer than a moment, so this is Smooth's limiter's: the peaks in 8 to 16 kHz rise at least 2.25 dB
+    // less with Smooth (measured: 7.6 dB without, 4.9 with; with Smooth but without its limiter this fails: about
+    // 1.3 dB less).
+    {
+        const auto size = static_cast<size_t> (4.0 * sampleRate), every = static_cast<size_t> (0.125 * sampleRate);
+        const auto bedNoise = periodicNoise (18, sampleRate, 51, -26.0, tilted (-3.0));
+        const auto raw = test::voice::butterworth2 (noise (static_cast<int> (size), 0.5, 52), sampleRate, 3000.0, true);
+        std::vector<float> hits (size, 0.0f);
+        double sum = 0.0;
+
+        for (size_t i = 0; i < size; ++i)
+        {
+            const auto t = static_cast<double> (i % every) / sampleRate;
+            hits[i] = static_cast<float> (static_cast<double> (raw[i]) * std::min (1.0, t / 0.0005) * std::exp (-t / 0.012));
+            sum += static_cast<double> (hits[i]) * static_cast<double> (hits[i]);
+        }
+
+        std::vector<float> input (size);
+        const auto scale = 0.05 / std::sqrt (sum / static_cast<double> (size));
+
+        for (size_t i = 0; i < size; ++i)
+            input[i] = bedNoise[i] + static_cast<float> (scale * static_cast<double> (hits[i]));
+
+        const auto rise = [&] (const std::vector<float>& signal, bool smooth)
+        {
+            const auto dryHigh = bandPassed (signal, sampleRate, 8000.0, 16000.0);
+            const auto wet = bandPassed (process (signal, settings (1.0f, 8000.0f, 20000.0f, smooth), sampleRate), sampleRate, 8000.0, 16000.0);
+            const auto split = static_cast<size_t> (0.030 * sampleRate);
+            double total = 0.0;
+            int count = 0;
+
+            for (auto onset = 8 * every; onset + split < size; onset += every)
+            {
+                double p = 0.0, q = 0.0;
+
+                for (auto i = onset; i < onset + split; ++i)
+                {
+                    p = std::max (p, std::abs (static_cast<double> (dryHigh[i])));
+                    q = std::max (q, std::abs (static_cast<double> (wet[i])));
+                }
+
+                total += test::gainToDb (q / p);
+                ++count;
+            }
+
+            return total / count;
+        };
+
+        const auto off = rise (input, false), on = rise (input, true);
+        NOTE ("hits over a dark bed, from 8 kHz, at 100 %: peaks rise " << off << " dB without Smooth, " << on << " dB with it");
+        CHECK_LESS (on, off - 2.25);
+
+        // The lights count what the limiter takes too, not only the bands' holds: their mean over the last two seconds
+        // is at least 16 dB here. (Measured: 17.0 dB; 14.8 dB with a reading that left the limiter out, which passed
+        // every test before.)
+        {
+            creme::Engine engine;
+            engine.prepare (sampleRate, 512, 2);
+            engine.setMeteringEnabled (true);
+            const auto params = settings (1.0f, 8000.0f, 20000.0f, true);
+            engine.setParams (params);
+            engine.reset();
+            auto buffer = test::toBuffer (input, 2);
+            double lights = 0.0;
+            int readings = 0;
+
+            for (int start = 0; start < buffer.getNumSamples(); start += 512)
+            {
+                juce::AudioBuffer<float> view (buffer.getArrayOfWritePointers(), 2, start, std::min (512, buffer.getNumSamples() - start));
+                engine.setParams (params);
+                engine.process (view);
+
+                if (start >= static_cast<int> (2.0 * sampleRate))
+                {
+                    const auto reading = engine.getMetering();
+                    CHECK (reading.active);
+                    lights += static_cast<double> (reading.smoothHeldBackDb);
+                    ++readings;
+                }
+            }
+
+            NOTE ("    the lights read " << lights / readings << " dB held back on average");
+            CHECK_GREATER (lights / readings, 16.0);
+        }
+
+        // The same 60 dB down (the bed at -86 dBFS, under Smooth's guard): Smooth idles near silence, and its limiter
+        // with it, while the crush still works there. The peaks rise as much with Smooth as without it. (Not pinned
+        // before: a limiter that ignored the guard passed every test.) Measured: 8.35 dB both ways.
+        auto quiet = input;
+
+        for (auto& sample : quiet)
+            sample *= 0.001f;
+
+        const auto quietOff = rise (quiet, false), quietOn = rise (quiet, true);
+        NOTE ("    60 dB down: peaks rise " << quietOff << " dB without Smooth, " << quietOn << " dB with it");
+        CHECK_GREATER (quietOff, 2.0);      // the crush still leaves them a lift ...
+        CHECK_NEAR (quietOn, quietOff, 0.25);
+    }
 }
 
 CREME_TEST (smoothNeverAddsMoreThanWithoutIt)
@@ -1603,6 +1872,9 @@ CREME_TEST (smoothNeverAddsMoreThanWithoutIt)
                 worstAt = where.str();
             }
 
+            // (At 100 % the lift's skirt under the range is bigger: 18 dB of lift, not 11. With the skirt solved up to
+            // 1.6 x its corner, as it was, that left 0.59 dB at 1.6 kHz on the 5 kHz bump; solved up to 1.5 x, every
+            // case is under 0.4 dB again. Measured: 0.34 dB, at 1.6 kHz on the bump at 60 % from 2 kHz.)
             CHECK_MSG (more < 0.4, c.name << ", creme " << c.amount << ", " << c.low << " to " << c.high << " Hz: " << centre
                                           << " Hz is " << more << " dB over its level without Smooth");
         }
@@ -1683,6 +1955,7 @@ CREME_TEST (smoothHoldsAPeakInTimeAndLetsGo)
         for (size_t w = 0; w < windows; ++w)
         {
             const auto difference = std::abs (with[w] - without[w]);
+            const auto fromVoiced = std::abs (with[w] - voicedLiftDb (without[w], centre, 0.6f, 4000.0f));
 
             if (centre > 4900.0 && centre < 8100.0 && w >= first + 2 && w + 1 < windows)
             {
@@ -1691,7 +1964,7 @@ CREME_TEST (smoothHoldsAPeakInTimeAndLetsGo)
             }
 
             if (w >= 15 && w + 1 < first)
-                awayAfter = std::max (awayAfter, difference);
+                awayAfter = std::max (awayAfter, fromVoiced);
 
             if (centre > 12000.0 && centre < 13000.0)
                 farAlways = std::max (farAlways, difference);
@@ -1710,12 +1983,17 @@ CREME_TEST (smoothHoldsAPeakInTimeAndLetsGo)
 
     NOTE ("while the burst sounds, 5 to 8 kHz gets at most " << mostInBurst << " dB of lift (" << 100.0 * mostShare << " % of its lift without Smooth); "
           << "in its second 10 ms the hold-back is " << 100.0 * attack << " % of what it settles at");
-    NOTE ("from 150 ms after it, every band is within " << awayAfter << " dB of its lift without Smooth; 12.7 kHz is within " << farAlways << " dB at all times");
-    CHECK_LESS (mostInBurst, 2.5);
+    NOTE ("from 150 ms after it, every band is within " << awayAfter << " dB of what the voicing leaves of its lift; 12.7 kHz is within " << farAlways
+          << " dB of its lift without Smooth at all times");
+    // (At 60 % the lift is 10.7 dB, not 6.6: what the burst's bands keep is still under 40 % of it; it was 2.5 dB.
+    // 12.7 kHz moves a little with the burst's onset now: Smooth's limiter is one gain on all that is added, like the
+    // crush. After the burst every band comes back to what the voicing leaves within 1.5 dB: the bands' dips realise
+    // the voicing within about a dB of the plain gain this test models it with. Measured: 3.8 dB, 38 %; 1.5 dB; 1.14 dB.)
+    CHECK_LESS (mostInBurst, 4.25);
     CHECK_LESS (mostShare, 0.5);
     CHECK_GREATER (attack, 0.9);
-    CHECK_LESS (awayAfter, 1.0);
-    CHECK_LESS (farAlways, 1.25);
+    CHECK_LESS (awayAfter, 1.5);
+    CHECK_LESS (farAlways, 2.0);
 }
 
 //==============================================================================
@@ -1756,7 +2034,9 @@ CREME_TEST (smoothTakesTheLiftOffAResonance)
             // (Since each band may take the output 0.4 dB under the dry signal beside a band held to the curve, and a
             // band whose neighbours' dips take some of its lift gets it back: 62 and 65 % at 3 kHz, 90 and 79 % at
             // 5 kHz, 95 and 88 % at 8 kHz, in the reference's measure.)
-            CHECK_GREATER (withheld, centre < 4000.0 ? 0.57 : (amount < 0.75f ? (centre < 6000.0 ? 0.89 : 0.9) : (centre < 6000.0 ? 0.75 : 0.84)));
+            // (With 8.6 and 18 dB of lift, not 5.5 and 11, a dip beside the dry signal leaves more of a narrow peak's
+            // lift: 78 and 87 % at 50 %, 75 and 81 % at 100 %, at 5 and 8 kHz. The thresholds were 89, 90, 75 and 84 %.)
+            CHECK_GREATER (withheld, centre < 4000.0 ? 0.57 : (amount < 0.75f ? (centre < 6000.0 ? 0.75 : 0.83) : (centre < 6000.0 ? 0.70 : 0.77)));
             CHECK_GREATER (liftOn, -0.15);       // withheld, not cut
 
             const auto bands = bandsOf (input, noiseOrder, settings (amount, 2000.0f), sampleRate, 2000.0, 20200.0);
@@ -1900,9 +2180,11 @@ CREME_TEST (smoothCatchesAnSQuicklyAndLetsGo)
         const auto during = ratio (ms (5.0), end);
         const auto later = ratio (msAfter (250.0), msAfter (300.0));
         NOTE ("creme " << amount << ": before " << before << " dB, from 5 ms on " << during << " dB, 250 to 300 ms after " << later << " dB");
-        CHECK_NEAR (before, 0.0, 0.2);
-        CHECK_LESS (during, -6.0);
-        CHECK_GREATER (later, -1.0);
+        // (Before the "s" the voicing already holds back a little of what is added on 6.2 to 7.1 kHz, the top of the
+        // harsh region: the "s" is judged against that. Measured: -0.35 and -0.80 dB before it.)
+        CHECK_NEAR (before, 0.0, 1.0);
+        CHECK_LESS (during - before, -6.0);
+        CHECK_GREATER (later - before, -1.0);
     }
 }
 
@@ -2191,7 +2473,8 @@ CREME_TEST (smoothReportsWhatItHoldsBack)
             CHECK_MSG (reading >= c.expectLow && reading <= c.expectHigh, c.name << ": reads " << reading << " dB");
         }
 
-        CHECK_LESS (settledFrom, 1.25);     // (1.2 s before the moment margin; measured 1.21 s)
+        CHECK_LESS (settledFrom, 1.4);      // (1.2 s before the moment margin; 1.25 then; now that the reading counts what
+                                            // Smooth's limiter takes too (300 ms), measured 1.34 s)
     }
 
     // Bypassed, with the meter off, in silence: nothing to read.

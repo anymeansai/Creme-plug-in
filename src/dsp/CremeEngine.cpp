@@ -17,7 +17,7 @@
 //                                   never the difference of two nearly equal signals. dry + air is a clean
 //                                   shelf: for a steady signal it never cancels the dry signal, as a
 //                                   band-passed copy summed with the dry one does at its edges
-//   q   = sheenGain * creme * sheen (x)
+//   q   = sheenGain * sheenAmountFor (creme) * sheen (x)
 //   air = air + S3 (S2 (S1 (q))) - q
 //                                   the sheen (see below): second harmonics of the octave below the range,
 //                                   through a copy of the lift with its own state
@@ -26,7 +26,8 @@
 //                                   added, realised in parallel (a weight on each band's band-pass output and one
 //                                   on its low-pass output), and one plain gain for what EVERY band of the range
 //                                   wants withheld; with Smooth off, shared is 1 and the weights are 0
-//   c   = makeup * crush            the crush (see below): one gain for every channel and every frequency
+//   c   = makeup * crush            the crush (see below): one gain for every channel and every frequency (with Smooth
+//                                   on, the lower of it and Smooth's limiter's, blended in with Smooth's depth)
 //   air = air - (1 - c) HP (air)    ... put on what is added so that what it takes away is high-passed at
 //                                   crushHighPassRatio x the low edge: under the range the lift adds a little
 //                                   phase and next to no level, and taking part of that away would leave the
@@ -36,6 +37,9 @@
 //                                   crushed band alone, like soloing the parallel bus); it is smoothed like
 //                                   the mix and the output gain
 //   out = raised-cosine crossfade between y and x when bypass changes, also in Delta mode
+//
+// The plateau lift follows the knob's law (liftDbFor): 11 dB per unit of the knob up to 20 %, as it always was, then
+// 13 dB per unit more, eased in over 5 % of the knob, less 4.8 (u - 0.2)^2: 8.64 dB at 50 %, 18 dB at 100 %.
 //
 // S1 is a Butterworth high shelf at the low edge. S2 and S3 together are a Butterworth band
 // shelf between the two edges. The lift moves from S1 to S2/S3 as the high edge comes down
@@ -68,10 +72,18 @@
 //            the knob alone changes next to nothing the crush hears, so the crush works on while the knob moves or
 //            is automated
 //   gain     quick over recent, less crushThresholdDb, through a crushKneeDb soft knee, all of it taken off (at
-//            most crushMostDb): a limiter whose threshold sits crushThresholdDb over the band's recent level, so
-//            the playback level makes no difference, and a steady tone (its analytic envelope is flat) is never
-//            touched. Then two one-poles of crushGainTime: the gain moves no faster than about 2 kHz, so what it
-//            does to the band lands next to the band
+//            most crushMostDb) up to crushGiveFrom on the knob, and from there on less of it (crushDepthFor: 15 %
+//            less at 100 %, so that the top of the knob gives part of the lift back to the spikes): a limiter whose
+//            threshold sits crushThresholdDb over the band's recent level, so the playback level makes no
+//            difference, and a steady tone (its analytic envelope is flat) is never touched. Then two one-poles of
+//            crushGainTime: the gain moves no faster than about 2 kHz, so what it does to the band lands next to the
+//            band
+//   Smooth's limiter, while Smooth is (at all) on: a quick level of its own (the same average, up as quickly,
+//            down in crushSmoothRelease, three times as fast), over the same threshold, crushSmoothRatio times what
+//            is over taken off and all of it at every position of the knob, never less than the crush takes; its own
+//            two one-poles of crushGainTime; the lower of the two gains, blended in with Smooth's depth and its
+//            guard near silence (so it never gives more than the crush alone). While Smooth is off it shadows the
+//            crush's levels and gain, and Smooth leaves no trace
 //   makeup   crushMakeupDb: what steady pink noise loses on its own peaks, given back, so that a pink balance
 //            gets the knob's nominal curve
 //
@@ -131,6 +143,13 @@
 //              bands counts; a band beside a peak, which reads some of it, does not)
 //   presence   2 to 6.4 kHz standing out over the line from the octave below (or the body) to the octave above,
 //              near the balance: that band's ceiling is presenceDropDb lower
+//   voicing    always: what is added on the harsh region is held back by voicingLeastDb + (voicingMostDb -
+//              voicingLeastDb) x the knob (dB of what is added), all of it on bands centred up to voicingFullHz, less
+//              above, none from voicingEndHz, and only inside the range (knee (centre / low edge, voicingInsideLow,
+//              voicingInsideHigh)): Smooth is a voicing you hear on every track, the air keeps its lift
+//
+// The ceiling is mirrored under the balance (ceilingMirror): a band that is under it may go as far over it as it was
+// under, so a dark top keeps its air at the top of the knob, while on pink and brighter the ceiling is what it was.
 //
 // all fading in from levelFloor (nothing to judge near silence). W follows quickly up (1 ms) and down in 60 ms;
 // kept[k] = 1 - depth W[k]. `shared`, one plain gain on everything added, is the largest kept[k] among the bands
@@ -171,7 +190,8 @@
 //
 // The square of the analytic signal: second harmonics and sum tones only (no third, no difference
 // tones, nothing that aliases at the doubled rate), and divided by its own envelope (down in
-// 100 ms), so the harmonic's ratio to its source does not depend on the level. It is lifted by its
+// 100 ms), so the harmonic's ratio to its source does not depend on the level. It is scaled by sheenAmountFor (the
+// knob up to 20 %, growing with the extra lift above it: new air on a dull source at 100 %) and lifted by its
 // own copy of the lift, so the lift's curve, range and amount shape it (and keep it to the range),
 // and it goes through the bank and the crush with everything else, where Smooth can withhold it.
 // Every filter is minimum phase.
@@ -208,8 +228,20 @@ namespace
 {
     constexpr double pi = 3.14159265358979323846;
 
+    // The knob's law (see liftDbFor): the plateau lift is baseLiftDb per unit of the knob (1.1 dB per 10 %) up to
+    // lawKnee, as it has always been there (mix bus and mastering); from there extraLiftDb per unit more is eased in
+    // over lawEase, so the upper half is much stronger: 7.5 dB at 50 %, 18 dB at 100 %
+    constexpr double baseLiftDb   = 11.0;
+    constexpr double lawKnee      = 0.2;
+    constexpr double lawEase      = 0.05;
+    constexpr double extraLiftDb  = 13.0;
+    constexpr double lawBend      = 4.8;
+    constexpr double crushGiveFrom = 0.4;       // the crush works fully up to here; above it, it gives part of the
+    constexpr double crushGiveBack = 0.15;      //   lift back to the spikes: at 100 % it takes this much less (in dB)
+    constexpr double crushGiveEase = 0.05;      //   (eased in over this much of the knob, then in proportion)
+    constexpr double sheenExtra    = 2.5;       // the sheen grows with the knob's extra lift: this much more per unit
+
     // Amount and range
-    constexpr double maxLiftDb    = 11.0;       // plateau lift at Creme = 100 %
     constexpr double openTopHz    = 20000.0;    // high edge at or above this: the top is open
     constexpr double closedTopHz  = 18000.0;    // high edge at or below this: the band is closed
     constexpr double minEdgeRatio = 1.25;
@@ -256,6 +288,10 @@ namespace
     constexpr double crushTopHz       = 20000.0;  // the top of the range for the equivalent bandwidth (or 0.45 x the rate)
     constexpr double crushHighPassRatio = 0.18;   // what the crush takes away is high-passed (2nd-order Butterworth) at this
                                                   //   x the low edge: the lift's skirt under the range is left alone
+    constexpr double crushSmoothRelease = 0.004;     // with Smooth on, a second limiter, faster and deeper: its quick level
+    constexpr double crushSmoothThresholdDb = crushThresholdDb;   //   lets go in this (s), and from as far over the recent
+    constexpr double crushSmoothRatio   = 1.5;       //   level as the crush's, this many times what is over is taken off (dB),
+                                                     //   all of it at every position of the knob
 
     // Smooth, acting on the added signal only
     constexpr int    numBands        = 12;        // band-passes: ten that can withhold, a third of an
@@ -290,7 +326,8 @@ namespace
 
     // Smooth's law. Levels are referred to the input and to a pink spectrum, as above, and are in dB.
     constexpr double ceilingDb       = 0.75;      // the pink ceiling: what is added may take a band this far over
-                                                  //   the pink balance and no further (it lands within +1.5 dB)
+                                                  //   the pink balance and no further (it lands within +1.5 dB) ...
+    constexpr double ceilingMirror   = 1.0;       //   ... and a band under the balance this much of as far again as it was under
     constexpr double ceilingTime     = 0.300;     // judged on the band and the body over this long (the meter's) ...
     constexpr double momentMarginDb  = 7.5;      // a band's level that is new (see ceilingSnapDb) may go this much further
     constexpr double momentShort     = 0.030;    //   over the ceiling for this long (s): a moment this short is a hit, whose
@@ -337,6 +374,14 @@ namespace
     constexpr double presenceGateLowDb  = -9.0;   //   ... once it is within this much of the balance ...
     constexpr double presenceGateHighDb = -3.0;   //   ... and fully from here
     constexpr double presenceDropDb  = 1.25;      //   ... its ceiling is this much lower then (dB)
+    constexpr double voicingLeastDb  = 5.5;       // Smooth's voicing: what is added on the harsh 2 to 6 kHz region is always
+    constexpr double voicingMostDb   = 9.5;       //   held back by this much (dB of what is added) at the knob's start, this
+                                                  //   much at 100 % (in between, in proportion) ...
+    constexpr double voicingFullHz   = 5000.0;    //   ... all of it on bands centred up to here, less above, none from
+    constexpr double voicingEndHz    = 8000.0;    //   here on: the air keeps its lift; and only on bands in the range: none
+    constexpr double voicingInsideLow  = 0.85;    //   on a band centred this far under the low edge (x the edge) or further,
+    constexpr double voicingInsideHigh = 1.15;    //   all of it from here (under the range what is added is small, and a
+                                                  //   quarter turn ahead of the dry signal)
     constexpr double smoothAttack    = 0.001;     // what is withheld rises quickly ...
     constexpr double smoothRelease   = 0.060;     //   ... and falls more slowly
     constexpr double sharedFraction  = 0.1;       // bands on which the lift adds this much of what it adds on the band
@@ -346,7 +391,9 @@ namespace
     constexpr double boostMost       = 0.5;      // ... and gives back at most this much (to restore the plain lift)
     constexpr double cutTime         = 0.003;     // a band's cut moves towards what is solved for it with this (s)
     constexpr int    skirtPoints     = 3;         // the skirt (see the header) is solved on these frequencies, as ratios
-    constexpr double skirtPointRatio[skirtPoints] = { 0.55, 0.9, 1.6 };   //   of its corner (the sheen's, 0.45 x the low edge)
+    constexpr double skirtPointRatio[skirtPoints] = { 0.55, 0.9, 1.5 };   //   of its corner (the sheen's, 0.45 x the low edge;
+                                                  //   the top one was 1.6: with 18 dB at 100 % that left 0.6 dB more
+                                                  //   than Smooth off at 1.6 kHz under a 5 kHz bump; 1.5 keeps it under 0.4)
     constexpr double skirtMost       = 0.98;      // ... and takes at most this much of what is added far below its corner
     constexpr int    bandPoints      = 3;         // a band is solved on this many frequencies: its centre and
     constexpr double pointSpread     = 1.0 / 9.0; //   this far (octaves) either side of it
@@ -376,7 +423,7 @@ namespace
     constexpr double sheenOversampleBelow = 80000.0;  // twice the sample rate below this
     constexpr int    halfbandCount   = 7;         // half-band all-pass coefficients ...
     constexpr double halfbandTransition = 0.02;   //   ... transition band +- this x the doubled rate
-    constexpr int    splitterCount   = 5;         // 90-degree pair: 2 x this + 1 first-order sections ...
+    constexpr int    splitterCount   = 7;         // 90-degree pair: 2 x this + 1 first-order sections ...
     constexpr double splitterLowHz   = 300.0;     //   ... from here ...
     constexpr double splitterHighHz  = 20000.0;   //   ... to here
     constexpr int    allpassLanes    = 4;         // two chains for each channel of a pair
@@ -427,8 +474,9 @@ namespace
     constexpr int depthIndex  = dryIndex + 1;            // and the depth of Smooth,
     constexpr int sheenHighPassIndex = depthIndex + 1;   // the sheen's corners (tan (pi f / sr)),
     constexpr int sheenLowPassIndex  = sheenHighPassIndex + 1;
-    constexpr int cremeIndex  = sheenLowPassIndex + 1;   // and the amount, which scales the sheen
-    constexpr int numCoefs    = cremeIndex + 1;
+    constexpr int sheenIndex  = sheenLowPassIndex + 1;   // the sheen's scale (sheenAmountFor),
+    constexpr int crushDepthIndex = sheenIndex + 1;      // and how much of its reduction the crush takes (crushDepthFor)
+    constexpr int numCoefs    = crushDepthIndex + 1;
     constexpr int numSheenSections = 3;                  // its source band: two high-pass sections, one low-pass
 
     // The sheen's state for a pair of channels, in one block of floats
@@ -446,6 +494,39 @@ namespace
 
     inline bool same (double a, double b) noexcept  { return juce::exactlyEqual (a, b); }
     inline bool same (float a, float b) noexcept    { return juce::exactlyEqual (a, b); }
+
+    /** 0 below 0, then v^2 / (2 lawEase) up to lawEase, then v - lawEase / 2: a ramp whose slope rises smoothly. */
+    double easedRamp (double v) noexcept
+    {
+        return v <= 0.0 ? 0.0 : (v < lawEase ? 0.5 * v * v / lawEase : v - 0.5 * lawEase);
+    }
+
+    /** The plateau lift in dB at the knob's position (0..1). */
+    double liftDbFor (double amount) noexcept
+    {
+        const auto v = std::max (0.0, amount - lawKnee);
+        return baseLiftDb * amount + extraLiftDb * easedRamp (v) - lawBend * v * v;
+    }
+
+    /** How much of its reduction (in dB) the crush takes at the knob's position: all of it up to crushGiveFrom,
+        easing to 1 - crushGiveBack at 100 %. */
+    double crushGivenFor (double amount) noexcept
+    {
+        const auto v = amount - crushGiveFrom;
+        const auto r = v <= 0.0 ? 0.0 : (v < crushGiveEase ? 0.5 * v * v / crushGiveEase : v - 0.5 * crushGiveEase);
+        return r / (1.0 - crushGiveFrom - 0.5 * crushGiveEase);
+    }
+
+    double crushDepthFor (double amount) noexcept
+    {
+        return 1.0 - crushGiveBack * crushGivenFor (amount);
+    }
+
+    /** The sheen's scale at the knob's position: the knob itself up to lawKnee, growing with the extra lift above. */
+    double sheenAmountFor (double amount) noexcept
+    {
+        return amount + sheenExtra * easedRamp (amount - lawKnee);
+    }
 
     /** 0 with the top open (high edge at 20 kHz), 1 with the band closed (18 kHz or lower). */
     double closure (double highHz) noexcept
@@ -1256,6 +1337,9 @@ private:
         crushChains.set (first, splitterCount + 1, second, splitterCount);
 
         crushAttackCoef = 1.0 - std::exp (-1.0 / (crushAttack * sampleRate));
+        crushThreshold = std::pow (10.0, crushThresholdDb / 10.0);
+        crushSmoothReleaseCoef = 1.0 - std::exp (-1.0 / (crushSmoothRelease * sampleRate));
+        crushSmoothThreshold = std::pow (10.0, crushSmoothThresholdDb / 10.0);
         crushReleaseCoef = 1.0 - std::exp (-1.0 / (crushRelease * sampleRate));
         crushGainCoef = 1.0 - std::exp (-1.0 / (crushGainTime * sampleRate));
         crushRiseLoudCoef = 1.0 - std::exp (-1.0 / (crushRiseLoud * sampleRate));
@@ -1264,7 +1348,6 @@ private:
         crushSteadyCoef = 1.0 - std::exp (-1.0 / (crushSteadyTime * sampleRate));
         crushLongCoef = 1.0 - std::exp (-1.0 / (crushLongTime * sampleRate));
         crushMakeup = std::pow (10.0, crushMakeupDb / 20.0);
-        crushThreshold = std::pow (10.0, crushThresholdDb / 10.0);
         crushAcquireSamples = static_cast<int> (std::lround (crushAcquireTime * sampleRate));
         crushRangeKnown = false;
         crushPinkKnown = false;
@@ -1277,10 +1360,15 @@ private:
         std::fill (crushHighPass.begin(), crushHighPass.end(), 0.0f);
         crushAverage1 = crushAverage = crushQuick = crushSteady1 = crushSteady = 0.0;
         crushGain1 = crushGain2 = 1.0;
+        crushQuickSmooth = 0.0;
+        crushGuard = crushGuardTarget = crushGuardStep = 0.0f;
+        crushSmoothing = false;
+        crushSmoothGain1 = crushSmoothGain2 = 1.0;
         crushRecent = crushLong = 0.0;
-        crushSum = crushHeardSum = 0.0;
+        crushSum = crushHeardSum = crushPlainSum = 0.0;
         crushCount = 0;
-        crushIn = crushOut = 0.0;
+        crushIn = crushOut = crushPlainOut = 0.0;
+
         crushListening = false;
         crushAcquire = crushAcquireSamples;
         crushMoving = 0;
@@ -1332,14 +1420,16 @@ private:
         {
             crushIn += ceilingCoef * (crushSum / crushCount - crushIn);
             crushOut += ceilingCoef * (crushHeardSum / crushCount - crushOut);
+            crushPlainOut += ceilingCoef * (crushPlainSum / crushCount - crushPlainOut);
         }
 
         // decayed below -300 dB: cleared rather than left to turn into denormals
-        for (auto* state : { &crushAverage1, &crushAverage, &crushQuick, &crushSteady1, &crushSteady, &crushRecent, &crushLong, &crushIn, &crushOut })
+        for (auto* state : { &crushAverage1, &crushAverage, &crushQuick, &crushQuickSmooth, &crushSteady1, &crushSteady, &crushRecent, &crushLong,
+                             &crushIn, &crushOut, &crushPlainOut })
             if (*state < 1.0e-30)
                 *state = 0.0;
 
-        crushSum = crushHeardSum = 0.0;
+        crushSum = crushHeardSum = crushPlainSum = 0.0;
         crushCount = 0;
 
         // The band in the band's own units: what is added over what a pink balance of unit level adds through the
@@ -1352,7 +1442,7 @@ private:
             crushPinkKnown = ! ramping;
         }
 
-        const auto span = std::expm1 ((std::log (10.0) / 20.0) * maxLiftDb * amount.b);
+        const auto span = std::expm1 ((std::log (10.0) / 20.0) * liftDbFor (amount.b));
         crushListening = span >= crushSpanLeast && crushPink > crushPinkLeast;
         crushScale = crushListening ? 1.0 / crushPink : 0.0;
     }
@@ -1436,8 +1526,17 @@ private:
         const auto halfKnee = 0.5 * crushKneeDb;
         auto average1 = crushAverage1, average = crushAverage, quickLevel = crushQuick, steady1 = crushSteady1, steady = crushSteady;
         auto recent = crushRecent, longTerm = crushLong, gain1 = crushGain1, gain2 = crushGain2;
-        auto sum = crushSum, heardSum = crushHeardSum;
+        auto sum = crushSum, heardSum = crushHeardSum, plainSum = crushPlainSum;
         const auto quietSpan = 1.0 / (1.0 - crushQuiet);
+        const auto* depthRamp = coefRamp.data() + static_cast<size_t> (crushDepthIndex) * perTick;
+        const auto* smoothRamp = coefRamp.data() + static_cast<size_t> (depthIndex) * perTick;
+
+        // Smooth's limiter runs while Smooth is (at all) on (decided once per control period); otherwise it waits on
+        // the crush's own levels and gain, so that it starts from them.
+        const auto smoothing = crushSmoothing;
+        auto quickSmooth = smoothing ? crushQuickSmooth : quickLevel;
+        auto guard = crushGuard;
+        auto smooth1 = smoothing ? crushSmoothGain1 : gain1, smooth2 = smoothing ? crushSmoothGain2 : gain2;
 
         for (size_t j = 0; j < count; ++j)
         {
@@ -1479,23 +1578,56 @@ private:
                 recent += crushFallCoef * (steady - recent);
             }
 
+            // the reduction: a limiter over the threshold, through the soft knee, of which the knob's depth is taken
+            const auto depth = static_cast<double> (ramping ? depthRamp[j] : current[crushDepthIndex]);
             const auto ratio = quickLevel / ((recent + crushFloor) * crushThreshold);
-            auto gain = 1.0;
+            auto reduction = 0.0, gain = 1.0;
 
             if (ratio > kneeStart)
             {
                 const auto over = dbPerNeper * std::log (ratio);
-                const auto reduction = over < halfKnee ? (over + halfKnee) * (over + halfKnee) / (2.0 * crushKneeDb) : over;
-                gain = std::pow (10.0, -0.05 * std::min (reduction, crushMostDb));
+                reduction = depth * std::min (over < halfKnee ? (over + halfKnee) * (over + halfKnee) / (2.0 * crushKneeDb) : over, crushMostDb);
+                gain = std::pow (10.0, -0.05 * reduction);
             }
 
             gain1 += crushGainCoef * (gain - gain1);
             gain2 += crushGainCoef * (gain1 - gain2);
-            const auto heard = crushMakeup * gain2;
+            const auto plain = crushMakeup * gain2;
+            auto heard = plain;
+
+            if (smoothing)
+            {
+                // Smooth's limiter: its own quick level, which lets go faster, limited from a lower threshold, never
+                // less than the crush itself takes; blended in with Smooth's depth, and never more than the crush gives.
+                quickSmooth += (average > quickSmooth ? crushAttackCoef : crushSmoothReleaseCoef) * (average - quickSmooth);
+                const auto ratioSmooth = quickSmooth / ((recent + crushFloor) * crushSmoothThreshold);
+                auto most = reduction;
+
+                if (ratioSmooth > kneeStart)
+                {
+                    const auto over = dbPerNeper * std::log (ratioSmooth);
+                    most = std::max (most, crushSmoothRatio * std::min (over < halfKnee ? (over + halfKnee) * (over + halfKnee) / (2.0 * crushKneeDb) : over, crushMostDb));
+                }
+
+                const auto smoothGain = most > reduction ? std::pow (10.0, -0.05 * most) : gain;
+                smooth1 += crushGainCoef * (smoothGain - smooth1);
+                smooth2 += crushGainCoef * (smooth1 - smooth2);
+                guard += crushGuardStep;
+                const auto share = static_cast<double> (ramping ? smoothRamp[j] : current[depthIndex]) * static_cast<double> (guard);
+                heard = crushMakeup * (gain2 + share * (std::min (smooth2, gain2) - gain2));
+            }
+
             crushGain[j] = static_cast<float> (heard);
             sum += p;
             heardSum += p * heard * heard;
+            plainSum += p * plain * plain;
         }
+
+        crushQuickSmooth = smoothing ? quickSmooth : quickLevel;
+        crushGuard = guard;
+        crushSmoothGain1 = smoothing ? smooth1 : gain1;
+        crushSmoothGain2 = smoothing ? smooth2 : gain2;
+        crushPlainSum = plainSum;
 
         crushAverage1 = average1;
         crushAverage = average;
@@ -1543,6 +1675,7 @@ private:
         {
             bandCentre[b] = b == numBands - 1 ? topListenerHz : firstBandHz * std::exp2 ((b - 1) / 3.0);
             bandPink[b] = 0.0;
+            voicingShape[b] = 1.0 - knee (std::log (bandCentre[b] / voicingFullHz) / std::log (voicingEndHz / voicingFullHz), 0.0, 1.0);
         }
 
         for (int m = 0; m < liftGridSize; ++m)
@@ -1837,7 +1970,7 @@ private:
     /** Coefficients for the smoothed parameter values as they stand. */
     void computeCoefs (float* out) noexcept
     {
-        const auto liftDb = maxLiftDb * amount.b;
+        const auto liftDb = liftDbFor (amount.b);
         const auto closedAmount = closed.b;
 
         // Below 44.1 kHz the top of the range comes down with the sample rate (see
@@ -1872,7 +2005,8 @@ private:
         const auto top = sheenTopRatio * sampleRate;
         out[sheenHighPassIndex] = static_cast<float> (std::tan (pi * std::min (sheenHighPassRatio * low, top) / sampleRate));
         out[sheenLowPassIndex] = static_cast<float> (std::tan (pi * std::min ({ low, sheenLowPassHz, top }) / sampleRate));
-        out[cremeIndex] = static_cast<float> (amount.b);
+        out[sheenIndex] = static_cast<float> (sheenAmountFor (amount.b));
+        out[crushDepthIndex] = static_cast<float> (crushDepthFor (amount.b));
     }
 
     /** Runs once every ticksEvery samples. */
@@ -1891,8 +2025,9 @@ private:
         healthy = healthy && std::isfinite (plainGain) && std::isfinite (skirtWeight) && std::isfinite (skirtCut)
                   && std::isfinite (balanceLevel) && std::isfinite (balanceSlow) && std::isfinite (balance) && std::isfinite (heldBackDb);
 
-        for (const auto value : { crushAverage1, crushAverage, crushQuick, crushSteady1, crushSteady, crushGain1, crushGain2, crushRecent, crushLong,
-                                  crushSum, crushHeardSum, crushIn, crushOut })
+        for (const auto value : { crushAverage1, crushAverage, crushQuick, crushQuickSmooth, crushSteady1, crushSteady, crushGain1, crushGain2,
+                                  crushSmoothGain1, crushSmoothGain2, crushRecent, crushLong, crushSum, crushHeardSum, crushPlainSum,
+                                  crushIn, crushOut, crushPlainOut })
             healthy = healthy && std::isfinite (value);
 
         for (auto* states : { &state1, &state2, &auditionState, &crushState, &crushHighPass,
@@ -1915,6 +2050,7 @@ private:
         std::memcpy (bandWeight, bandWeightTarget, sizeof (bandWeight));
         std::memcpy (bandLowWeight, bandLowWeightTarget, sizeof (bandLowWeight));
         plainGain = plainGainTarget;
+        crushGuard = crushGuardTarget;
         skirtWeight = skirtWeightTarget;
 
         if (ramping)
@@ -1943,8 +2079,10 @@ private:
             ramping = true;
         }
 
-        // The crush: the period that has just ended, and its threshold for the coming one.
+        // The crush: the period that has just ended, and its threshold for the coming one; Smooth's limiter runs in the
+        // coming period while Smooth is (at all) on or on its way.
         crushControl();
+        crushSmoothing = current[depthIndex] > 0.0f || (ramping && target[depthIndex] > 0.0f);
 
         // Delta is heard through the range filters while the dry level is not exactly 1, or
         // is on its way down from 1. Otherwise they hold no state.
@@ -2155,6 +2293,7 @@ private:
             smoothLaw (quickDb);
         else
         {
+            smoothGuard = 0.0;
             std::fill (std::begin (withheld), std::end (withheld), 0.0);
             std::fill (std::begin (curve), std::end (curve), 0.0);
             hissShared = 0.0;
@@ -2240,6 +2379,8 @@ private:
         }
 
         bandLowPass = lowPass;
+        crushGuardTarget = static_cast<float> (smoothGuard);       // Smooth's limiter idles near silence like the rest of it
+        crushGuardStep = (crushGuardTarget - crushGuard) / static_cast<float> (ticksEvery);
         plainGainTarget = static_cast<float> (shared);
         plainGainStep = (plainGainTarget - plainGain) / static_cast<float> (ticksEvery);
 
@@ -2269,6 +2410,8 @@ private:
                 without += rangeShare[b] * recentPower[b];
             }
 
+            // ... and what Smooth's limiter takes on top of the crush
+            with *= crushPlainOut > 1.0e-30 ? std::min (1.0, crushOut / crushPlainOut) : 1.0;
             const auto now = with > 1.0e-30 && without > with ? dbPerNeper * std::log (without / with) : 0.0;
             heldBackDb += heldBackCoef * (std::min (now, heldBackMostDb) - heldBackDb);
             heldBack = heldBackDb;
@@ -2439,9 +2582,12 @@ private:
         const auto db = [] (double level) { return dbPerNeper * std::log (level + levelFloor); };
         const auto balanceDb = db (balance);
         const auto guard = knee (balanceDb - db (0.0), 0.0, guardDb);    // nothing to judge against near silence
+        smoothGuard = guard;
         const auto drive = mix.b * std::sqrt (crushPowerGain());         // the mix and the crush: as heard
-        double middleDb[numBands], settledLevelDb[numBands], ownDb[numBands];
+        double middleDb[numBands], settledLevelDb[numBands], ownDb[numBands], voicing[numBands];
         auto hissMost = 0.0, hissPower = 0.0, hissLeft = 0.0;
+        const auto voicingDb = voicingLeastDb + (voicingMostDb - voicingLeastDb) * amount.b;
+        const auto lowEdge = std::exp2 (lowLog2.b);
 
         for (int b = 0; b < numBands; ++b)
         {
@@ -2455,6 +2601,7 @@ private:
                 held += unmix[b][other] * ceilingLevel[other];
 
             ownDb[b] = bandOn[b] ? db (juce::jlimit (unmixLeast * ceilingLevel[b], unmixMost * ceilingLevel[b], held)) : 0.0;
+            voicing[b] = 1.0 - std::pow (10.0, -0.05 * voicingDb * voicingShape[b] * knee (bandCentre[b] / lowEdge, voicingInsideLow, voicingInsideHigh));
         }
 
         for (int b = 1; b < numBands; ++b)
@@ -2470,7 +2617,9 @@ private:
                 const auto real = g * pointReal[b], size2 = g * g * pointPower[b];
                 const auto withheldFor = [&] (double levelDbHere, double allowanceDb)
                 {
-                    const auto room = std::exp ((balanceDb + allowanceDb - levelDbHere) / dbPerNeper) - 1.0;
+                    // (a band under the balance may go as far over it, and the allowance, as it was under it)
+                    const auto mirrored = ceilingMirror * std::max (0.0, balanceDb - levelDbHere);
+                    const auto room = std::exp ((balanceDb + allowanceDb + mirrored - levelDbHere) / dbPerNeper) - 1.0;
 
                     if (! (size2 > 1.0e-12) || room >= 2.0 * real + size2)
                         return 0.0;
@@ -2567,6 +2716,9 @@ private:
                     }
                 }
 
+                // Smooth's voicing: always a little less on the harsh region, deepening with the knob.
+                wanted = std::max (wanted, voicing[b]);
+
                 wanted *= guard;
                 overCurve = guard * curveWanted;
             }
@@ -2619,10 +2771,10 @@ private:
         }
 
         // The sheen's scale: the amount.
-        const auto* cremeRamp = ramp + static_cast<size_t> (cremeIndex) * perTick;
+        const auto* sheenRamp = ramp + static_cast<size_t> (sheenIndex) * perTick;
 
         for (size_t j = 0; j < count; ++j)
-            sheenScale[j] = static_cast<float> (sheenGain) * (ramping ? cremeRamp[j] : current[cremeIndex]);
+            sheenScale[j] = static_cast<float> (sheenGain) * (ramping ? sheenRamp[j] : current[sheenIndex]);
 
         sheenSegment (io, channels, start, length);
 
@@ -3464,6 +3616,7 @@ private:
     AllpassChains crushChains;
     double crushAttackCoef = 0.0, crushReleaseCoef = 0.0, crushGainCoef = 0.0, crushRiseLoudCoef = 0.0, crushRiseQuietCoef = 0.0;
     double crushFallCoef = 0.0, crushSteadyCoef = 0.0, crushLongCoef = 0.0, crushMakeup = 1.0, crushThreshold = 1.0;
+    double crushSmoothReleaseCoef = 0.0, crushSmoothThreshold = 1.0;
 
     // ... what depends on the range and the amount (and the range it was worked out for) ...
     double crushAverageCoef = 1.0, crushScale = 0.0, crushPink = 0.0;
@@ -3480,6 +3633,10 @@ private:
     std::vector<float> crushState, crushPower, crushHighPass;
     double crushAverage1 = 0.0, crushAverage = 0.0, crushQuick = 0.0, crushSteady1 = 0.0, crushSteady = 0.0, crushGain1 = 1.0, crushGain2 = 1.0;
     double crushRecent = 0.0, crushLong = 0.0, crushSum = 0.0, crushHeardSum = 0.0, crushIn = 0.0, crushOut = 0.0;
+    double crushQuickSmooth = 0.0, crushSmoothGain1 = 1.0, crushSmoothGain2 = 1.0;   // Smooth's limiter ...
+    bool crushSmoothing = false;
+    float crushGuard = 0.0f, crushGuardTarget = 0.0f, crushGuardStep = 0.0f;         // ... and Smooth's guard near silence
+    double crushPlainSum = 0.0, crushPlainOut = 0.0;    // what the crush alone would leave (Smooth's held-back reading)
     int crushCount = 0, crushAcquire = 0, crushAcquireSamples = 0, crushMoving = 0;
 
     double bypassPosition = 0.0, bypassTarget = 0.0, bypassStep = 0.0;
@@ -3530,7 +3687,7 @@ private:
 
     // Smooth's law: what depends on the sample rate only (each band's centre, and what a
     // pink spectrum leaves in it without the lift) ...
-    double bandCentre[numBands] = {}, bandPink[numBands] = {};
+    double bandCentre[numBands] = {}, bandPink[numBands] = {}, voicingShape[numBands] = {};
     double ceilingCoef = 0.0, middleCoef = 0.0, smoothAttackCoef = 0.0, smoothReleaseCoef = 0.0, heldBackCoef = 0.0, cutCoef = 0.0;
     double hissSharedReleaseCoef = 0.0;
 
@@ -3545,6 +3702,7 @@ private:
     double cut[numBands] = {};                  // the bank's cuts (see solveCuts)
     double balanceLevel = 0.0, balanceSlow = 0.0, balance = 0.0, heldBackDb = 0.0;
     double hissShared = 0.0;                    // what the plain gain withholds for a hard "s" below the range
+    double smoothGuard = 0.0;                   // Smooth at work (1) or idle near silence (0), from its law
     double curve[numBands] = {};                // the part of each band's lift the ceiling alone wants withheld
     double floorFor[numBands] = {};             // how far each band's cut may take the output under the dry signal
 

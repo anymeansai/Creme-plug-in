@@ -230,19 +230,34 @@ CREME_TEST (waveformMatchesTheReference)
     }
 }
 
-CREME_TEST (amountIsEvenInDecibels)
+CREME_TEST (amountFollowsTheKnobsLaw)
 {
-    // The plateau lift is 11 dB x Creme: each quarter turn adds the same number of dB, for a
-    // pink balance and for a steady tone alike.
-    for (const auto amount : { 0.25f, 0.5f, 0.75f, 1.0f })
+    // The plateau lift follows the knob's law, for a pink balance and for a steady tone alike: 1.1 dB per 10 % up to
+    // 20 %, exactly as it was (mix bus and mastering use is unchanged), then about 2 dB per 10 %, 18 dB at 100 %:
+    // 11 u + 13 r (u - 0.2) - 4.8 (u - 0.2)^2, r a ramp eased in over 5 % of the knob. (Before, it was 11 dB x Creme
+    // all the way: 5.5 dB at 50 %, 11 dB at 100 %.)
+    const auto law = [] (double u)
+    {
+        const auto v = std::max (0.0, u - 0.2);
+        const auto ramp = v < 0.05 ? 0.5 * v * v / 0.05 : v - 0.025;
+        return 11.0 * u + 13.0 * ramp - 4.8 * v * v;
+    };
+
+    for (const auto amount : { 0.1f, 0.2f, 0.25f, 0.5f, 0.75f, 1.0f })
     {
         creme::EngineParams params;
         params.creme = amount;
         params.lowHz = 3000.0f;
 
-        CHECK_NEAR (test::pinkResponseDb (params, 96000.0, { 20000.0 }, -60.0)[0], 11.0 * amount, 0.25);
-        CHECK_NEAR (test::gainDbAt (params, 96000.0, 20000.0, -60.0, 2, 512), 11.0 * amount, 0.25);
+        CHECK_NEAR (test::pinkResponseDb (params, 96000.0, { 20000.0 }, -60.0)[0], law (amount), 0.25);
+        CHECK_NEAR (test::gainDbAt (params, 96000.0, 20000.0, -60.0, 2, 512), law (amount), 0.25);
+
+        if (amount <= 0.2f)     // the low settings: as they always were
+            CHECK_NEAR (law (amount), 11.0 * amount, 1.0e-9);
     }
+
+    CHECK_NEAR (law (0.5), 8.64, 0.01);
+    CHECK_NEAR (law (1.0), 18.0, 0.01);
 }
 
 CREME_TEST (edgesAreTheHalfLiftPoints)
@@ -251,8 +266,9 @@ CREME_TEST (edgesAreTheHalfLiftPoints)
     creme::EngineParams open;
     open.creme = 1.0f;
     open.lowHz = 5000.0f;
-    CHECK_NEAR (test::pinkResponseDb (open, 48000.0, { 5000.0 }, -60.0)[0], 5.5, 0.1);
-    CHECK_NEAR (test::gainDbAt (open, 48000.0, 5000.0, -60.0, 2, 512), 5.5, 0.1);
+    // (18 dB at 100 %: see amountFollowsTheKnobsLaw.)
+    CHECK_NEAR (test::pinkResponseDb (open, 48000.0, { 5000.0 }, -60.0)[0], 9.0, 0.1);
+    CHECK_NEAR (test::gainDbAt (open, 48000.0, 5000.0, -60.0, 2, 512), 9.0, 0.1);
 
     // Closed band: half the lift on both handles, the full lift in between, nothing far above.
     creme::EngineParams band;
@@ -260,12 +276,12 @@ CREME_TEST (edgesAreTheHalfLiftPoints)
     band.lowHz = 2000.0f;
     band.highHz = 10000.0f;
     const auto onPink = test::pinkResponseDb (band, 96000.0, { 2000.0, 10000.0, 4472.0, 40000.0 }, -60.0);
-    CHECK_NEAR (onPink[0], 5.5, 0.1);
-    CHECK_NEAR (onPink[1], 5.5, 0.1);
-    CHECK_NEAR (onPink[2], 11.0, 0.3);
-    CHECK_NEAR (test::gainDbAt (band, 96000.0, 2000.0, -60.0, 2, 512), 5.5, 0.1);
-    CHECK_NEAR (test::gainDbAt (band, 96000.0, 10000.0, -60.0, 2, 512), 5.5, 0.1);
-    CHECK_NEAR (test::gainDbAt (band, 96000.0, 4472.0, -60.0, 2, 512), 11.0, 0.3);
+    CHECK_NEAR (onPink[0], 9.0, 0.1);
+    CHECK_NEAR (onPink[1], 9.0, 0.1);
+    CHECK_NEAR (onPink[2], 18.0, 0.3);
+    CHECK_NEAR (test::gainDbAt (band, 96000.0, 2000.0, -60.0, 2, 512), 9.0, 0.1);
+    CHECK_NEAR (test::gainDbAt (band, 96000.0, 10000.0, -60.0, 2, 512), 9.0, 0.1);
+    CHECK_NEAR (test::gainDbAt (band, 96000.0, 4472.0, -60.0, 2, 512), 18.0, 0.3);
     CHECK_NEAR (test::gainDbAt (band, 96000.0, 40000.0, -60.0), 0.0, 0.5);       // above the probe: a sine
 }
 
@@ -343,8 +359,9 @@ CREME_TEST (addsNoHarmonicsOrAliases)
 {
     // The design is linear apart from the crush and the sheen, and the crush leaves a steady tone
     // alone: a steady tone in the octave below the range comes out as itself and its second
-    // harmonic inside the range (at the sheen's level, 40 to 52 dB under it at full amount), and
-    // nothing else: no third harmonic, no alias, nothing below the range.
+    // harmonic inside the range (at the sheen's level, 24 to 32 dB under it at full amount: the sheen grows with the
+    // top of the knob, new air on a dull source; it was 40 to 52 dB under with 11 dB of lift), and nothing else: no
+    // third harmonic, no alias, nothing below the range. (Measured: -27.6 dB.)
     {
         for (const auto sampleRate : { 44100.0, 96000.0 })
         {
@@ -373,7 +390,7 @@ CREME_TEST (addsNoHarmonicsOrAliases)
 
                 const auto binHz = sampleRate / (1 << order);
                 const auto second = spectrum[static_cast<size_t> (std::lround (2.0 * frequency / binHz))] - toneDb;
-                CHECK_MSG (second < -40.0 && second > -52.0, sampleRate << " Hz, level " << level << ": second harmonic " << second << " dB");
+                CHECK_MSG (second < -24.0 && second > -32.0, sampleRate << " Hz, level " << level << ": second harmonic " << second << " dB");
                 CHECK_LESS (test::loudestOtherBinDb (spectrum, sampleRate, { frequency, 2.0 * frequency }, 12), -100.0);
             }
         }
@@ -590,8 +607,8 @@ CREME_TEST (lowSampleRatesScaleTheRange)
     params.lowHz = 3000.0f;
     params.highHz = 6000.0f;
     const auto at32 = test::pinkResponseDb (params, 32000.0, { 3000.0, 6000.0 }, -60.0);
-    CHECK_NEAR (at32[0], 5.5, 0.15);
-    CHECK_NEAR (at32[1], 5.5, 0.15);
-    CHECK_NEAR (test::gainDbAt (params, 32000.0, 3000.0, -60.0, 2, 512), 5.5, 0.15);
-    CHECK_NEAR (test::gainDbAt (params, 32000.0, 6000.0, -60.0, 2, 512), 5.5, 0.15);
+    CHECK_NEAR (at32[0], 9.0, 0.15);    // half of 18 dB
+    CHECK_NEAR (at32[1], 9.0, 0.15);
+    CHECK_NEAR (test::gainDbAt (params, 32000.0, 3000.0, -60.0, 2, 512), 9.0, 0.15);
+    CHECK_NEAR (test::gainDbAt (params, 32000.0, 6000.0, -60.0, 2, 512), 9.0, 0.15);
 }

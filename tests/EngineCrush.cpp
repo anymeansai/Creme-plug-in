@@ -666,16 +666,54 @@ CREME_TEST (crushNeverTakesTransientsUnderTheDrySignal)
 
 CREME_TEST (crushKeepsDrumPeaksAndLiftsTheTails)
 {
-    // The drum loop at Creme 50 %, range 4 to 16 kHz: the peak level in the range rises by at most 1.5 dB over the
-    // dry signal (by about the whole lift without the crush), while the rest of each hit, its decay, gets at
-    // least 75 % of the plain lift in dB. Measured: 1.2 dB (4.9 dB without the crush; 3.7 dB with the leveller
-    // and the density this replaces), 77 % (45 % before).
-    const auto r = drumNumbers (48000.0, 0.5f, 4000.0f, 16000.0f);
-    NOTE ("drum loop: peaks rise " << r.peakRise << " dB (" << r.peakRisePlain << " dB without the crush); decays get " << r.decayLift
-                                   << " dB of " << r.decayPlain << " dB (" << 100.0 * r.decayLift / r.decayPlain << " %)");
-    CHECK_LESS (r.peakRise, 1.5);
-    CHECK_GREATER (r.peakRisePlain, 4.0);
-    CHECK_GREATER (r.decayLift, 0.75 * r.decayPlain);
+    // The drum loop, range 4 to 16 kHz: the peak level in the range rises over the dry signal by much less than the
+    // plain lift's (about the whole lift), while the rest of each hit, its decay, gets at least 75 % of the plain
+    // lift in dB.
+    //   20 %  as it always was (the low settings did not change): peaks at most 1 dB. Measured: 0.39 dB of 1.94, 74 %
+    //         (73 % is allowed here: the decays get a fraction of a dB either way)
+    //   50 %  the crush at full depth on 8.6 dB of lift (5.5 dB before the top of the knob was made stronger, when the
+    //         peaks rose 1.2 dB): at most 2.75 dB. Measured: 2.25 dB of 7.7, 80 %
+    //   100%  18 dB of lift, and the crush gives part of it back to the spikes (15 % of its reduction, eased in from
+    //         40 %): the range sounds brighter, not only denser. Peaks rise 5 to 8 dB (a plain shelf: about 16 dB;
+    //         3.1 dB with 11 dB of lift before). Measured: 7.6 dB of 16.1, 87 %
+    struct Case { float amount; double most, least, plainOver, decayShare; };
+
+    for (const auto& c : { Case { 0.2f, 1.0, -1.0, 1.5, 0.73 }, Case { 0.5f, 2.75, -1.0, 6.0, 0.75 }, Case { 1.0f, 8.0, 5.0, 14.0, 0.75 } })
+    {
+        const auto r = drumNumbers (48000.0, c.amount, 4000.0f, 16000.0f);
+        NOTE ("drum loop at " << 100.0 * c.amount << " %: peaks rise " << r.peakRise << " dB (" << r.peakRisePlain << " dB without the crush); decays get "
+                              << r.decayLift << " dB of " << r.decayPlain << " dB (" << 100.0 * r.decayLift / r.decayPlain << " %)");
+        CHECK_LESS (r.peakRise, c.most);
+        CHECK_GREATER (r.peakRise, c.least);
+        CHECK_GREATER (r.peakRisePlain, c.plainOver);
+        CHECK_GREATER (r.decayLift, c.decayShare * r.decayPlain);
+    }
+}
+
+CREME_TEST (crushGivesTheTopOfTheKnobItsWeight)
+{
+    // The user's complaint this pins: "Creme at 100 % sounds weak". The energy the engine adds in the range of the drum
+    // loop (range 4 to 16 kHz, Smooth off), with the crush: at 100 % at least 10 dB (5.6 dB before: 11 dB of lift,
+    // fully crushed), at 50 % at least 3.5 dB (2.3 dB before), at 20 % what it always was (0.8 dB). Measured: 11.1,
+    // 4.1 and 0.83 dB. (On a dense mix of drums, bass, guitar, pad and a dark bed: +13.3, +5.8 and +1.35 dB.)
+    const auto sampleRate = 48000.0;
+    const auto loop = test::drums::makeDrumLoop (sampleRate, 8.0);
+    const auto from = static_cast<size_t> (2.0 * sampleRate);
+    const auto dry = bandPassed (loop.signal, sampleRate, 4000.0, 16000.0);
+    const auto dryEnergy = energy (dry, from, dry.size());
+    double added[3] = {};
+    int i = 0;
+
+    for (const auto amount : { 0.2f, 0.5f, 1.0f })
+    {
+        const auto wet = bandPassed (run (loop.signal, settings (amount, 4000.0f, 16000.0f), sampleRate), sampleRate, 4000.0, 16000.0);
+        added[i++] = powerToDb (energy (wet, from, wet.size()) / dryEnergy);
+    }
+
+    NOTE ("energy in 4 to 16 kHz over the dry loop's: " << added[0] << " dB at 20 %, " << added[1] << " dB at 50 %, " << added[2] << " dB at 100 %");
+    CHECK_NEAR (added[0], 0.83, 0.2);
+    CHECK_GREATER (added[1], 3.5);
+    CHECK_GREATER (added[2], 10.0);
 }
 
 CREME_TEST (crushTakesTheSpikesOutOfWhatIsAdded)
@@ -1158,17 +1196,22 @@ CREME_TEST (crushLeavesASteadyToneAloneNextToQuietBursts)
 
 CREME_TEST (creamSheenLevel)
 {
-    // A 3 kHz sine at -12 dBFS, range 6 to 20 kHz: at 100 % its second harmonic is 40 to 52 dB
-    // under it, its third at least 6 dB under the second; at 20 % the second is 60 dB under or
-    // more. The ratio moves by less than 2 dB over +/- 20 dB of level. (A steady tone: the crush leaves it,
-    // and its harmonic, alone.)
+    // A 3 kHz sine at -12 dBFS, range 6 to 20 kHz: at 100 % its second harmonic is 24 to 32 dB
+    // under it (new air on a dull source: the sheen grows with the top of the knob, 2.5 times its scale at 100 %,
+    // and the lift it goes through is 7 dB bigger; it was 40 to 52 dB under, measured -42.5), its third at least 6 dB
+    // under the second; at 20 % the second is 60 dB under or more, as it always was (measured -71.6). The ratio moves
+    // by less than 2 dB over +/- 20 dB of level. (A steady tone: the crush leaves it, and its harmonic, alone.)
+    // Measured: -28.4 dB at 100 %.
     const auto full = harmonics (48000.0, -12.0, 1.0f);
     const auto fifth = harmonics (48000.0, -12.0, 0.2f);
     NOTE ("second and third harmonic: " << full.first << " and " << full.second << " dB at 100 %, " << fifth.first << " dB at 20 %");
-    CHECK_LESS (full.first, -40.0);
-    CHECK_GREATER (full.first, -52.0);
+    CHECK_LESS (full.first, -24.0);
+    CHECK_GREATER (full.first, -32.0);
     CHECK_LESS (full.second, full.first - 6.0);
     CHECK_LESS (fifth.first, -60.0);
+    // ... and at 20 % exactly what it was before the top of the knob was made stronger (the low settings did not
+    // change: -71.63 dB then and now; a sheen that grew from 15 % instead of 20 % read -69.3 and passed every other test)
+    CHECK_NEAR (fifth.first, -71.63, 0.25);
 
     auto lowest = 0.0, highest = -400.0;
 
@@ -1391,7 +1434,9 @@ CREME_TEST (creamIsStableAtEverySampleRate)
             test::processInBlocks (engine, buffer, params, 512);
 
             CHECK_MSG (allFinite (buffer), sampleRate << " Hz: not finite");
-            CHECK_MSG (test::peakDb (buffer.getReadPointer (0), n) < 18.0 && test::peakDb (buffer.getReadPointer (1), n) < 18.0,
+            // (White noise at -6 dBFS, its peaks near +6 dBFS, with up to 18 dB of lift on the top half: bounded under
+            // +28 dBFS. It was +18 with 11 dB of lift.)
+            CHECK_MSG (test::peakDb (buffer.getReadPointer (0), n) < 28.0 && test::peakDb (buffer.getReadPointer (1), n) < 28.0,
                        sampleRate << " Hz: peak " << test::peakDb (buffer.getReadPointer (1), n) << " dBFS");
 
             juce::AudioBuffer<float> silence (2, 512);
@@ -1514,7 +1559,9 @@ CREME_TEST (creamFollowsMovingControlsCleanly)
         }
 
         NOTE (tilt << " dB/oct: largest difference from the plain lift within 60 ms of a move: " << worst << " dB re the input");
-        CHECK_LESS (worst, juce::exactlyEqual (tilt, 0.0) ? -20.0 : -9.0);
+        // (On the dark track: -6.5 dB now that 100 % lifts 18 dB, not 11: what the crush does differently while the
+        // range moves is a part of what is added, and that is 7 dB larger. Measured: -7.5 dB.)
+        CHECK_LESS (worst, juce::exactlyEqual (tilt, 0.0) ? -20.0 : -6.5);
     }
 }
 

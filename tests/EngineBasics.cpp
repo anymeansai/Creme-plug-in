@@ -184,9 +184,11 @@ CREME_TEST (maximumAmountLiftsTheTop)
         auto params = defaults();
         params.creme = 1.0f;
 
+        // (The knob's law reaches 18 dB at 100 %: 11 dB before the top of the knob was made stronger. Measured 17.4 dB
+        // here, at 16 kHz with the low edge at 6 kHz.)
         const auto lift = test::gainDbAt (params, sampleRate, 16000.0);
-        CHECK_GREATER (lift, 6.0);
-        CHECK_LESS (lift, 15.0);
+        CHECK_GREATER (lift, 15.0);
+        CHECK_LESS (lift, 19.0);
     }
 }
 

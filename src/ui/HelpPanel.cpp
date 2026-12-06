@@ -47,12 +47,12 @@ namespace
           "(10\xe2\x80\x93" "20\xc2\xa0kHz) for air only. A click on a chip under the scale sets its "
           "zone; the upper mids, presence and brilliance are there too." },
         { "Use little.",
-          "Each 10\xc2\xa0% is about 1\xc2\xa0" "dB. 10\xe2\x80\x93" "20\xc2\xa0% on a mix or master, "
-          "15\xe2\x80\x93" "30\xc2\xa0% on a vocal or one instrument." },
+          "10\xe2\x80\x93" "20\xc2\xa0% (1\xe2\x80\x93" "2\xc2\xa0" "dB) on a mix or master, "
+          "15\xe2\x80\x93" "30\xc2\xa0% on a vocal or one instrument. 100\xc2\xa0% is a lot: about 18\xc2\xa0" "dB." },
         { "Watch BALANCE:",
           "stop turning up once it reads BALANCED; past it the top is getting harsh." },
         { "Turn Smooth on",
-          "to keep the lift off anything already harsh. Its lights show how much it is holding back." },
+          "for a rounder, silkier top: it softens the harsh 2\xe2\x80\x93" "6\xc2\xa0kHz part of what Cr\xc3\xa8me adds and its spikes. Its lights show how much." },
         { "Press the triangle (Delta)",
           "to hear the crushed top on its own, like soloing a parallel bus." },
         { "Match the level",

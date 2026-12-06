@@ -30,7 +30,7 @@ The chain (zero latency, minimum phase, everything in parallel with the dry sign
                                         0 at Creme = 0 and never formed by subtracting two nearly equal signals.
                                         x + air is a clean minimum-phase shelf: for a steady signal it never
                                         cancels the dry signal (the measured worst case: 0.000 dB below the input)
-    q     = SH_GAIN * creme * sheen(x)
+    q     = SH_GAIN * sheen_amount_for(creme) * sheen(x)
     air   = air + (S3(S2(S1(q))) - q)  the sheen (see SHEEN) through its own copy of the lift
     air   = shared * (air + sum_k w_k BP_k(air))
                                         Smooth (see SMOOTH): its plain gain and the bank's band cuts; with Smooth off
@@ -49,7 +49,9 @@ The chain (zero latency, minimum phase, everything in parallel with the dry sign
 
 S1            : 2nd-order Butterworth high shelf, gain G*(1-t) dB, midpoint at lowHz
 S2 * S3       : 4th-order Butterworth band shelf, gain G*t dB, midpoints at lowHz and highHz
-G  = 11 dB * creme                      (dB-linear amount law)
+G  = lift_db_for(creme)                 the knob's law: 11 dB x creme up to 20 % (as it always was), then
+                                        13 dB per unit more eased in over 5 %, less 4.8 (creme - 0.2)^2:
+                                        8.64 dB at 50 %, 18 dB at 100 %
 t  = smoothstep(log(20k/highHz) / log(20k/18k))      0 = open top (>= 20 k), 1 = closed (<= 18 k)
 
 Every section is designed so that its magnitude equals the ANALOG prototype up to
@@ -83,6 +85,13 @@ balance it changes nothing), the mean over the channels (stereo-linked), every s
     gain     over = 10 log10(quick / (recent + CRUSH_FLOOR)) - CRUSH_THRESHOLD_DB, through a CRUSH_KNEE_DB soft
              knee, all of it taken off (a limiter), at most CRUSH_MOST_DB; then two one-poles of CRUSH_GAIN_TAU
     makeup   CRUSH_MAKEUP_DB: what steady pink noise loses on its own peaks, given back
+    depth    the reduction (in dB) is taken in full up to CRUSH_GIVE_FROM on the knob, and from there a part of it is
+             given back to the spikes (crush_depth_for: CRUSH_GIVE_BACK of it at 100 %): the top of the knob sounds
+             brighter, not only denser
+    Smooth's limiter (while Smooth is on, _crush_sample): its own quick level from the same average, down in
+             CRUSH_SMOOTH_RELEASE, over the same threshold, CRUSH_SMOOTH_RATIO times what is over taken off, at every
+             position of the knob, never less than the crush takes; its own gain poles; the lower gain is blended in
+             with Smooth's depth and its guard near silence: never more than the crush alone
 
 Every quantity is a ratio of levels of the band, so the playback level makes no difference; a steady tone (whose
 analytic envelope is flat) is never touched; every per-sample path is smooth (no instant attack, no threshold
@@ -141,6 +150,12 @@ gets a part W_k of its lift to withhold, the largest of:
               is a peak of its own, or half of one between two bands, not a band beside a peak
     presence  2 to 6.4 kHz standing out, knee(L_k - line, 1.5, 4.5) knee(L_k - B, -9, -3), line: from the octave
               below (or the body at 800 Hz) to the octave above: the band's ceiling is SC_PRESENCE_DROP_DB lower
+    voicing   always: 1 - 10^(-dB shape_k inside_k / 20), dB = SC_VOICING_LEAST_DB + (SC_VOICING_MOST_DB -
+              SC_VOICING_LEAST_DB) creme, shape_k 1 up to SC_VOICING_FULL_HZ and 0 from SC_VOICING_END_HZ,
+              inside_k = knee(f_k / low edge, SC_VOICING_INSIDE_LO, SC_VOICING_INSIDE_HI): the harsh region of what is
+              added is always held back a little, the air keeps its lift
+    (the ceiling is mirrored under the balance, SC_CEILING_MIRROR: a band under B may go as far over it as it was
+     under, so a dark top keeps its air at the top of the knob; on pink and brighter it is what it was)
 
 all times knee(B over SM_FLOOR, 0, 10 dB) (nothing to judge near silence).  W_k follows up in SC_ATT_TAU and down
 in SC_REL_TAU; kept_k = 1 - depth W_k.  Smooth is a dynamic equaliser on what is added: every band is held back by
@@ -196,7 +211,18 @@ import numpy as np
 from scipy.signal import lfilter
 
 # ----------------------------------------------------------------------------- constants
-G_MAX_DB      = 11.0        # plateau lift at Creme = 100 %
+# The knob's law (lift_db_for): the plateau lift is LAW_BASE_DB per unit of the knob (1.1 dB per 10 %) up to LAW_KNEE,
+# as it has always been there (mix bus and mastering); from there LAW_EXTRA_DB per unit more is eased in over LAW_EASE,
+# less LAW_BEND v^2: 7.5 dB at 50 % (8.6 with the bend), 18 dB at 100 %
+LAW_BASE_DB   = 11.0
+LAW_KNEE      = 0.2
+LAW_EASE      = 0.05
+LAW_EXTRA_DB  = 13.0
+LAW_BEND      = 4.8
+CRUSH_GIVE_FROM = 0.4       # the crush works fully up to here; above it, it gives part of the lift back to the spikes:
+CRUSH_GIVE_BACK = 0.15      #   at 100 % it takes this much less of its reduction (in dB) ...
+CRUSH_GIVE_EASE = 0.05      #   ... eased in over this much of the knob, then in proportion
+SH_EXTRA      = 2.5         # the sheen grows with the knob's extra lift: this much more per unit
 F_OPEN_HZ     = 20000.0     # highHz at/above this: open top
 F_CLOSED_HZ   = 18000.0     # highHz at/below this: top fully closed
 MIN_RATIO     = 1.25        # highHz >= MIN_RATIO * lowHz
@@ -239,11 +265,14 @@ CRUSH_FLOOR        = 1.0e-10    # added to the recent level, in the band's units
 CRUSH_SPAN_LEAST   = 1.0e-6     # what the lift adds on its plateau, at least, for the crush to listen
 CRUSH_PINK_LEAST   = 1.0e-20    # ... and what a pink balance of unit level leaves in what it adds
 CRUSH_TOP_HZ       = 20000.0    # the top of the range for the equivalent bandwidth (or 0.45 x the sample rate)
-CRUSH_SPLIT_N      = 5          # the band's 90-degree pair: 2 * this + 1 first-order all-pass sections, ...
+CRUSH_SPLIT_N      = 7          # the band's 90-degree pair: 2 * this + 1 first-order all-pass sections, ...
 CRUSH_SPLIT_LO     = 300.0      #   ... accurate from here (or 0.05 x the sample rate) ...
 CRUSH_SPLIT_HI     = 20000.0    #   ... to here (or 0.45 x the sample rate)
 CRUSH_HIGH_PASS_RATIO = 0.18    # what the crush takes away is high-passed (2nd-order Butterworth) at this x the low edge:
                                 #   the lift's skirt under the range is left alone
+CRUSH_SMOOTH_RELEASE = 0.004    # with Smooth on, a second limiter, faster and deeper: its quick level lets go in this (s),
+CRUSH_SMOOTH_THRESHOLD_DB = CRUSH_THRESHOLD_DB  # and from as far over the recent level as the crush's, this many times
+CRUSH_SMOOTH_RATIO = 1.5        #   what is over is taken off (in dB), all of it at every position of the knob
 
 # Smooth: withholds the lift where the input is harsh (acts on the added signal only)
 SM_BANDS      = 12          # band-pass filters on the added signal: ten that can withhold, a third
@@ -281,7 +310,8 @@ METER_BOTTOM  = 20.0        # a pink spectrum runs from here to the top (the met
 # Smooth's law (see SMOOTH in the header).  Levels in dB, referred to the input and to a pink spectrum through the
 # body, as above.
 SC_CEILING_DB   = 0.75      # the pink ceiling: what is added may take a band this far over the pink balance, no
-                            #   further (measured: bands land within +1.5 dB of the balance)
+                            #   further (measured: bands land within +1.5 dB of the balance) ...
+SC_CEILING_MIRROR = 1.0     #   ... and a band under the balance this much of as far again as it was under
 SC_CEILING_TAU  = 0.300     # judged on the band and the body over this long (s; the meter's time constant) ...
 SC_CEILING_SNAP_DB = 6.0    #   ... but a band whose quick level is this far from that level has a new level
 SC_MOMENT_DB    = 7.5       # a band's level that is new may go this much further over the ceiling for SC_MOMENT_SHORT
@@ -317,6 +347,13 @@ SC_PRESENCE_TOP = 6400.0                      # presence: bands centred from 2 k
 SC_PRESENCE_LO, SC_PRESENCE_HI = 1.5, 4.5     #   octave below (or the body) to the octave above
 SC_PRESENCE_GATE_LO, SC_PRESENCE_GATE_HI = -9.0, -3.0   #   once within this much of the balance:
 SC_PRESENCE_DROP_DB = 1.25                    #   its ceiling is this much lower then (dB)
+SC_VOICING_LEAST_DB, SC_VOICING_MOST_DB = 5.5, 9.5   # Smooth's voicing: what is added on the harsh 2 to 6 kHz region is
+                                              #   always held back by this much (dB of what is added) at the knob's
+                                              #   start, this much at 100 % (in between, in proportion) ...
+SC_VOICING_FULL_HZ, SC_VOICING_END_HZ = 5000.0, 8000.0   # ... all of it on bands centred up to here, less above, none
+                                              #   from here on: the air keeps its lift; and only on bands in the range:
+SC_VOICING_INSIDE_LO, SC_VOICING_INSIDE_HI = 0.85, 1.15  # none on a band centred this far under the low edge (x the
+                                              #   edge) or further, all of it from here
 SC_ATT_TAU      = 0.001     # what is withheld rises quickly ... (s)
 SC_REL_TAU      = 0.060     #   ... and falls more slowly (s)
 SC_SHARED_FRACTION = 0.1    # bands on which the lift adds this much of what it adds on the band it adds most to (as
@@ -326,7 +363,7 @@ SC_BOOST_MOST   = 0.5       #   ... and gives back at most this much (to restore
 SC_CUT_TAU      = 0.003     # a band's cut moves towards what is solved for it with this (s)
 SC_POINTS       = 3         # a band is solved on this many frequencies: its centre and
 SC_POINT_SPREAD = 1.0 / 9.0 #   this far (octaves) either side of it
-SC_SKIRT_POINTS = (0.55, 0.9, 1.6)   # the skirt (see SMOOTH) is solved on these frequencies, as ratios of its corner
+SC_SKIRT_POINTS = (0.55, 0.9, 1.5)   # the skirt (see SMOOTH) is solved on these frequencies, as ratios of its corner
                             #   (the sheen's high-pass corner, SH_HP_RATIO x the low edge) ...
 SC_SKIRT_MOST   = 0.98      #   ... and takes at most this much of what is added far below its corner
 
@@ -357,7 +394,7 @@ SH_FLOOR      = 1.0e-5      # added to the envelope (-100 dBFS): below it the sh
 SH_OS_BELOW   = 80000.0     # the generator runs at twice the sample rate below this rate, else at the sample rate
 SH_HB_N       = 7           # the half-band filters of the 2x stage: this many all-pass coefficients ...
 SH_HB_TBW     = 0.02        #   ... transition band +- this fraction of the doubled rate around the old Nyquist
-SH_HIL_N      = 5           # the 90-degree phase splitter: 2 * SH_HIL_N + 1 first-order all-pass sections ...
+SH_HIL_N      = 7           # the 90-degree phase splitter: 2 * SH_HIL_N + 1 first-order all-pass sections ...
 SH_HIL_LO     = 300.0       #   ... accurate from here ...
 SH_HIL_HI     = 20000.0     #   ... to here (or SH_TOP_RATIO x the generator's rate)
 
@@ -385,6 +422,28 @@ def closure(high_hz):
     u = math.log(F_OPEN_HZ / max(high_hz, 1.0)) / math.log(F_OPEN_HZ / F_CLOSED_HZ)
     u = min(max(u, 0.0), 1.0)
     return u * u * (3.0 - 2.0 * u)
+
+
+def _eased_ramp(v, ease):
+    """0 below 0, then v^2 / (2 ease) up to ease, then v - ease / 2: a ramp whose slope rises smoothly."""
+    return 0.0 if v <= 0.0 else (0.5 * v * v / ease if v < ease else v - 0.5 * ease)
+
+
+def lift_db_for(creme):
+    """The plateau lift in dB at the knob's position (0..1)."""
+    v = max(0.0, creme - LAW_KNEE)
+    return LAW_BASE_DB * creme + LAW_EXTRA_DB * _eased_ramp(v, LAW_EASE) - LAW_BEND * v * v
+
+
+def crush_depth_for(creme):
+    """How much of its reduction (in dB) the crush takes at the knob's position."""
+    given = _eased_ramp(creme - CRUSH_GIVE_FROM, CRUSH_GIVE_EASE) / (1.0 - CRUSH_GIVE_FROM - 0.5 * CRUSH_GIVE_EASE)
+    return 1.0 - CRUSH_GIVE_BACK * given
+
+
+def sheen_amount_for(creme):
+    """The sheen's scale at the knob's position: the knob itself up to LAW_KNEE, growing with the extra lift above."""
+    return creme + SH_EXTRA * _eased_ramp(creme - LAW_KNEE, LAW_EASE)
 
 
 # ----------------------------------------------------------------------------- analog prototypes
@@ -435,7 +494,7 @@ def analog_response_db(creme, low_hz, high_hz, f):
     """Ideal (analog) small-signal magnitude response in dB."""
     lo, hi = constrain_range(low_hz, high_hz)
     m = np.ones_like(np.asarray(f, dtype=float))
-    for sec in analog_sections(G_MAX_DB * creme, lo, hi):
+    for sec in analog_sections(lift_db_for(creme), lo, hi):
         m = m * analog_mag2(sec, f)
     return 10.0 * np.log10(m)
 
@@ -549,7 +608,7 @@ def digital_response(designer, creme, low_hz, high_hz, f):
     lo, hi = constrain_range(low_hz, high_hz)
     z = np.exp(-1j * 2.0 * math.pi * np.asarray(f, dtype=float) / designer.sr)
     h = np.ones_like(z)
-    for d in design_all(designer, G_MAX_DB * creme, lo, hi):
+    for d in design_all(designer, lift_db_for(creme), lo, hi):
         b, a = d['b'], d['a']
         h = h * (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
     return h
@@ -812,6 +871,9 @@ class SmoothDesign:
         self.k_middle = 1.0 - math.exp(-K / (SC_MIDDLE_TAU * sr))
         self.k_sc_att = 1.0 - math.exp(-K / (SC_ATT_TAU * sr))
         self.k_sc_rel = 1.0 - math.exp(-K / (SC_REL_TAU * sr))
+        # Smooth's voicing: all of it up to SC_VOICING_FULL_HZ, none from SC_VOICING_END_HZ on
+        self.voicing_shape = [1.0 - _knee(math.log(f / SC_VOICING_FULL_HZ) / math.log(SC_VOICING_END_HZ / SC_VOICING_FULL_HZ), 0.0, 1.0)
+                              for f in self.f0]
 
     @staticmethod
     def added(coefs, tans):
@@ -1105,12 +1167,13 @@ class BankControl:
         self.floor_for = [SM_DRY_FLOOR] * n   # how far each band's cut may take the output under the dry signal
         self.hiss_shared = 0.0          # what the plain gain withholds for a hard "s" below the range
         self.skirt_cut = 0.0            # the skirt's cut (see _solve_cuts)
+        self.smooth_guard = 0.0         # Smooth at work (1) or idle near silence (0), from its law
 
     @staticmethod
     def _db(level):
         return DB_PER_NEPER * math.log(level + SM_FLOOR)
 
-    def tick(self, power, body_power, lift, most, smooth_depth, drive=1.0, smooth_wanted=None):
+    def tick(self, power, body_power, lift, most, smooth_depth, drive=1.0, smooth_wanted=None, amount=0.0, low_hz=1000.0):
         """power, body_power, lift: as SmoothControl.levels and SmoothDesign.lift (most is not used); drive: the mix
         and what the crush leaves of the power added lately, as a gain (Smooth's ceiling is on what is heard);
         smooth_wanted: Smooth is on (its depth is on its way to 1; by default, when the depth is not 0).  Returns
@@ -1188,8 +1251,9 @@ class BankControl:
         # weights are 0
         self._lift = lift
         if smooth_depth > 0.0 or (smooth_wanted if smooth_wanted is not None else False):
-            self._smooth_law(quick, drive)
+            self._smooth_law(quick, drive, amount, low_hz)
         else:
+            self.smooth_guard = 0.0
             self.withheld = [0.0] * n
             self.curve = [0.0] * n
             self.hiss_shared = 0.0
@@ -1324,7 +1388,7 @@ class BankControl:
         if abs(self.skirt_cut) < 1.0e-6:
             self.skirt_cut = 0.0
 
-    def _smooth_law(self, quick, drive):
+    def _smooth_law(self, quick, drive, amount=0.0, low_hz=1000.0):
         """Smooth's law: how much of each band's lift to withhold, smoothed (quick up, slower down).  Bands 1 to
         SM_BANDS - 1: the top listener withholds too (an open top lifts everything above the bank).  quick: the
         bands' quick levels in dB; drive: the mix and what the crush leaves, as a gain."""
@@ -1333,7 +1397,13 @@ class BankControl:
         db = self._db
         balance_db = db(self.balance)
         guard = _knee(balance_db - db(0.0), 0.0, SC_GUARD_DB)        # nothing to judge against near silence
+        self.smooth_guard = guard
         middle = [db(self.middle[i]) if de.on[i] else 0.0 for i in range(n)]
+        # Smooth's voicing: always a little less of what is added on the harsh region, deepening with the knob, only
+        # on bands in the range
+        voicing_db = SC_VOICING_LEAST_DB + (SC_VOICING_MOST_DB - SC_VOICING_LEAST_DB) * amount
+        voicing = [1.0 - 10.0 ** (-0.05 * voicing_db * de.voicing_shape[i]
+                                  * _knee(de.f0[i] / low_hz, SC_VOICING_INSIDE_LO, SC_VOICING_INSIDE_HI)) for i in range(n)]
         settled = [db(self.ceiling[i]) if de.on[i] else 0.0 for i in range(n)]
         # what each band's own third octave holds (the bands overlap: see the ceiling's sharpening)
         own_db = [0.0] * n
@@ -1356,7 +1426,9 @@ class BankControl:
                 size2 = g * g * de.last_point_power[b]
 
                 def withheld_for(level_db, allowance):
-                    room = math.exp((balance_db + allowance - level_db) / DB_PER_NEPER) - 1.0
+                    # (a band under the balance may go as far over it, and the allowance, as it was under it)
+                    mirrored = SC_CEILING_MIRROR * max(0.0, balance_db - level_db)
+                    room = math.exp((balance_db + allowance + mirrored - level_db) / DB_PER_NEPER) - 1.0
                     if not (size2 > 1.0e-12) or room >= 2.0 * real + size2:
                         return 0.0
                     if room <= 0.0:
@@ -1439,6 +1511,8 @@ class BankControl:
                             curve_wanted = max(curve_wanted, withheld_for(db(level), SC_CEILING_DB + moment
                                                                           - SC_PRESENCE_DROP_DB * forward))
                             wanted = max(wanted, curve_wanted)
+                # Smooth's voicing
+                wanted = max(wanted, voicing[b])
                 wanted *= guard
                 over_curve = guard * curve_wanted
             w = self.withheld
@@ -1483,8 +1557,10 @@ class CrushDesign:
         self.k_fall = per_sample(CRUSH_FALL)
         self.k_steady = per_sample(CRUSH_STEADY)
         self.k_long = per_sample(CRUSH_LONG)
+        self.k_smooth_release = per_sample(CRUSH_SMOOTH_RELEASE)
         self.makeup = 10.0 ** (CRUSH_MAKEUP_DB / 20.0)
         self.threshold = 10.0 ** (CRUSH_THRESHOLD_DB / 10.0)
+        self.smooth_threshold = 10.0 ** (CRUSH_SMOOTH_THRESHOLD_DB / 10.0)
         self.knee_start = 10.0 ** (-0.05 * CRUSH_KNEE_DB)            # half the knee under the threshold, as a power
         self.quiet_span = 1.0 / (1.0 - CRUSH_QUIET)
         self.acquire_samples = int(round(CRUSH_ACQUIRE * sr))
@@ -1603,6 +1679,10 @@ class Engine:
         self.cr_average1 = self.cr_average = self.cr_quick = 0.0
         self.cr_steady1 = self.cr_steady = self.cr_recent = self.cr_long = 0.0
         self.cr_gain1 = self.cr_gain2 = 1.0
+        self.cr_quick_smooth = 0.0              # Smooth's limiter: its quick level and its gain's two poles ...
+        self.cr_smooth1 = self.cr_smooth2 = 1.0
+        self.cr_smoothing = False               #   ... whether it runs in this control period ...
+        self.cr_guard = self.cr_guard_tgt = self.cr_guard_inc = 0.0   # ... and Smooth's guard near silence, interpolated
         self.cr_sum = self.cr_heard_sum = 0.0
         self.cr_count = 0
         self.cr_in = self.cr_out = 0.0
@@ -1654,7 +1734,7 @@ class Engine:
         self.sk_running = False
 
     def _targets(self):
-        g_db = G_MAX_DB * self.s_amt.b
+        g_db = lift_db_for(self.s_amt.b)
         lo = 2.0 ** self.s_lo.b
         hi = max(2.0 ** self.s_hi.b, MIN_RATIO * lo)
         secs = design_all(self.designer, g_db, lo, hi, self.s_t.b)
@@ -1663,7 +1743,8 @@ class Engine:
             flat += [d['g'], d['k'], d['alpha'], d['beta']]
         flat += [self.s_mix.b, self.s_out.b, self.s_dry.b, self.s_depth.b]
         flat += list(self.sh.corners(lo))        # [16], [17]: the sheen's source band follows the low edge
-        flat += [self.s_amt.b]                   # [18]: the amount, which scales the sheen
+        flat += [float(np.float32(sheen_amount_for(self.s_amt.b)))]   # [18]: the sheen's scale (sheen_amount_for)
+        flat += [float(np.float32(crush_depth_for(self.s_amt.b)))]    # [19]: how much of its reduction the crush takes
         return flat
 
     def _load_coefs(self, first=False):
@@ -1696,7 +1777,7 @@ class Engine:
         if self.cr_count > 0:
             self.cr_in += self.sm.k_ceiling * (self.cr_sum / self.cr_count - self.cr_in)
             self.cr_out += self.sm.k_ceiling * (self.cr_heard_sum / self.cr_count - self.cr_out)
-        for name in ('cr_average1', 'cr_average', 'cr_quick', 'cr_steady1', 'cr_steady', 'cr_recent', 'cr_long',
+        for name in ('cr_average1', 'cr_average', 'cr_quick', 'cr_quick_smooth', 'cr_steady1', 'cr_steady', 'cr_recent', 'cr_long',
                      'cr_in', 'cr_out'):
             if getattr(self, name) < 1.0e-30:
                 setattr(self, name, 0.0)
@@ -1708,7 +1789,7 @@ class Engine:
         if self.ramping or not self.cr_pink_known:
             self.cr_pink = self.sm.pink_added(self.tgt[:12] if self.ramping else self.cur[:12])
             self.cr_pink_known = not self.ramping
-        span = math.expm1((math.log(10.0) / 20.0) * G_MAX_DB * self.s_amt.b)
+        span = math.expm1((math.log(10.0) / 20.0) * lift_db_for(self.s_amt.b))
         self.cr_listening = span >= CRUSH_SPAN_LEAST and self.cr_pink > CRUSH_PINK_LEAST
         self.cr_scale = 1.0 / self.cr_pink if self.cr_listening else 0.0
 
@@ -1731,8 +1812,9 @@ class Engine:
             for s in smoothers:
                 s.tick(self.sm_coef)
             self._load_coefs()
-        # 2) the crush
+        # 2) the crush; Smooth's limiter runs in the coming period while Smooth is (at all) on or on its way
         self._crush_control()
+        self.cr_smoothing = self.cur[15] > 0.0 or (self.ramping and self.tgt[15] > 0.0)
         # 3) Delta's range filters: awake while the dry level is not exactly 1, or is on its way down
         if self.cur[14] == 1.0 and not (self.ramping and self.tgt[14] != 1.0):
             if self.aud_active:
@@ -1758,7 +1840,9 @@ class Engine:
             self.sm_body_acc[ch] = 0.0
         drive = self.s_mix.b * math.sqrt(self._crush_power_gain())
         held, low = self.bank.tick(power, body, self.sm_lift, self.sm_most, self.s_depth.b, drive=drive,
-                                   smooth_wanted=self.s_depth.target > 0.0)
+                                   smooth_wanted=self.s_depth.target > 0.0, amount=self.s_amt.b, low_hz=2.0 ** self.s_lo.b)
+        self.cr_guard_tgt = float(np.float32(self.bank.smooth_guard))      # Smooth's limiter idles near silence too
+        self.cr_guard_inc = (self.cr_guard_tgt - self.cr_guard) / self.K
         self.sm_w_tgt = [float(np.float32(v)) for v in held]
         self.sm_wl_tgt = [float(np.float32(v)) for v in low]
         self.sm_w_inc = [(t - w) / self.K for t, w in zip(self.sm_w_tgt, self.sm_w)]
@@ -1825,9 +1909,10 @@ class Engine:
             y = shape(u)
         return y
 
-    def _crush_sample(self, bands, r32):
+    def _crush_sample(self, bands, r32, depth=1.0, smooth_depth=0.0):
         """One sample of the crush's gain (the makeup included) from every channel's band: the square of its
-        analytic signal, the mean over the channels, in the band's units; then the levels and the law."""
+        analytic signal, the mean over the channels, in the band's units; then the levels and the law.  depth: how
+        much of its reduction it takes (crush_depth_for); smooth_depth: Smooth's, for its limiter."""
         cr = self.cr
         if not self.cr_listening:
             return r32(cr.makeup)
@@ -1867,16 +1952,39 @@ class Engine:
             self.cr_recent += (cr.k_rise_quiet + t * t * (3.0 - 2.0 * t) * (cr.k_rise_loud - cr.k_rise_quiet)) * (steady - self.cr_recent)
         else:
             self.cr_recent += cr.k_fall * (steady - self.cr_recent)
+        # the reduction: a limiter over the threshold, through the soft knee, of which the knob's depth is taken
+        half = 0.5 * CRUSH_KNEE_DB
+
+        def limited(over):
+            return min((over + half) ** 2 / (2.0 * CRUSH_KNEE_DB) if over < half else over, CRUSH_MOST_DB)
+
         ratio = self.cr_quick / ((self.cr_recent + CRUSH_FLOOR) * cr.threshold)
+        reduction = 0.0
         gain = 1.0
         if ratio > cr.knee_start:
-            over = DB_PER_NEPER * math.log(ratio)
-            half = 0.5 * CRUSH_KNEE_DB
-            reduction = (over + half) ** 2 / (2.0 * CRUSH_KNEE_DB) if over < half else over
-            gain = 10.0 ** (-0.05 * min(reduction, CRUSH_MOST_DB))
+            reduction = r32(depth) * limited(DB_PER_NEPER * math.log(ratio))
+            gain = 10.0 ** (-0.05 * reduction)
         self.cr_gain1 += cr.k_gain * (gain - self.cr_gain1)
         self.cr_gain2 += cr.k_gain * (self.cr_gain1 - self.cr_gain2)
         heard = cr.makeup * self.cr_gain2
+        if self.cr_smoothing:
+            # Smooth's limiter: its own quick level, which lets go faster, limited from a lower threshold, never less
+            # than the crush itself takes; blended in with Smooth's depth (and guard), never more than the crush gives
+            self.cr_quick_smooth += (cr.k_attack if avg > self.cr_quick_smooth else cr.k_smooth_release) * (avg - self.cr_quick_smooth)
+            ratio_smooth = self.cr_quick_smooth / ((self.cr_recent + CRUSH_FLOOR) * cr.smooth_threshold)
+            most = reduction
+            if ratio_smooth > cr.knee_start:
+                most = max(most, CRUSH_SMOOTH_RATIO * limited(DB_PER_NEPER * math.log(ratio_smooth)))
+            smooth_gain = 10.0 ** (-0.05 * most) if most > reduction else gain
+            self.cr_smooth1 += cr.k_gain * (smooth_gain - self.cr_smooth1)
+            self.cr_smooth2 += cr.k_gain * (self.cr_smooth1 - self.cr_smooth2)
+            self.cr_guard = r32(self.cr_guard + self.cr_guard_inc)
+            share = r32(smooth_depth) * self.cr_guard
+            heard = cr.makeup * (self.cr_gain2 + share * (min(self.cr_smooth2, self.cr_gain2) - self.cr_gain2))
+        else:                               # it waits on the crush's own levels and gain, so that it starts from them
+            self.cr_quick_smooth = self.cr_quick
+            self.cr_smooth1 = self.cr_gain1
+            self.cr_smooth2 = self.cr_gain2
         self.cr_sum += p
         self.cr_heard_sum += p * heard * heard
         self.cr_count += 1
@@ -1900,6 +2008,7 @@ class Engine:
                 self.sm_w = list(self.sm_w_tgt)     # land exactly on the values the last ramps were heading for
                 self.sm_wl = list(self.sm_wl_tgt)
                 self.sh_cur = self.sh_tgt
+                self.cr_guard = self.cr_guard_tgt
                 self.sk_cur = self.sk_tgt
                 self._control_tick()
                 self.count = K
@@ -2000,7 +2109,7 @@ class Engine:
                     self.sk_st[ch] = r32(low + v)
                     added[ch] = r32(added[ch] - r32(r32(self.sk_cur) * low))
             # the crush's gain for this sample, from the bands of all the channels
-            c = self._crush_sample(bands, r32)
+            c = self._crush_sample(bands, r32, cur[19], cur[15])
             g_hp = self.cr_g_hp
             hp1 = 1.0 / (1.0 + g_hp * (g_hp + AUD_K2))
             for ch in range(nch):
