@@ -11,7 +11,7 @@ Done by hand, with an EQ and a limiter on a parallel bus, the trick brings probl
 | Control | What it does |
 | --- | --- |
 | **Crème** | How much of the smoothed top is blended under the original, 0–100 %. At 0 % the plug-in is transparent. |
-| **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the top that is taken, smoothed and blended back. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. Double-click a handle or the read-out to type a value; double-click the track to go back to 4–16 kHz. Two zones are marked. **CREAM** (the bracket under the scale, about 4–16 kHz) is the creamy zone: set the range there for a smooth, silky top. It is where a new instance starts. **AIR** (the shaded zone over 10–20 kHz) is for air only: move the low handle up into it to add air without touching the upper mids; its stronger first part, 10–12 kHz, is where the low handle usually starts for air. Click a zone's name to set the range to it in one move: **CREAM** (its bracket counts as well) sets 4–16 kHz, **AIR** sets 10–20 kHz with the top open. The names light up under the pointer; rest it on one for a reminder. |
+| **Range** | Two handles on a 1 kHz–20 kHz track set the low and high edges of the top that is taken, smoothed and blended back. With the high handle at 20 kHz the top is open and the lift continues upward like a shelf. Drag the bar between the handles to move both. Double-click a handle or the read-out to type a value; double-click the track to go back to 4–16 kHz. Five zones are named in a row of chips under the scale; click one to set the range to it in one move. **UPPER MIDS**, 2–4 kHz: clarity and bite, but also where harshness lives, so use little and turn Smooth on. **PRESENCE**, 4–6 kHz: brings a voice or an instrument forward. **BRILLIANCE**, 6–20 kHz (top open): sparkle and definition. **CREAM**, about 4–16 kHz, is Crème's creamy zone, for a smooth, silky top; it is where a new instance starts. **AIR**, 10–20 kHz (top open), is for air only, without touching the upper mids. The first three are the usual way of dividing up the top of the spectrum. A chip lights up under the pointer and its zone is shaded on the track (AIR's stronger first part, 10–12 kHz, is where the low handle usually starts for air); rest the pointer on it for a reminder. The chip of the zone the range is on is filled in, and that zone is shaded. |
 | **Balance** | Under the range: how bright the range you lift is against a balanced, pink-noise-like top for this track. A marker slides from **DULL** (room for more) to **BRIGHT**; in the middle zone, **BALANCED**, it glows, and past it it turns amber and then soft red as the top gets harsh. The word for where it is lights up. Rest the pointer on it to read the number (in dB against the balance). With no signal, or bypassed, it greys out. |
 | **Mix** | Blends the processed signal with the dry signal. |
 | **Output** | Output trim, −24 to +12 dB. |
@@ -37,10 +37,11 @@ Crème needs a licence key: it is in your purchase email. (Only a build made wit
 The amounts below follow published advice from mixing and mastering engineers on how much to lift the top (sources at the end of this section), translated into Crème's controls; the CREAM zone is the band the parallel technique keeps on its parallel bus. They are starting points; your ears and a reference track decide. Crème's defaults (20 %, the Range on CREAM) sit inside them.
 
 1. **Put it last.** Insert Crème after compression and de-essing, on a vocal, drums, any other track, a bus or the master. Engineers treat sibilance and harshness before they brighten, because a lift makes both worse.
-2. **Set the Range.** Clicking the name of a zone on the slider, CREAM or AIR, sets the range to that zone.
+2. **Set the Range.** Clicking a zone's chip under the scale (UPPER MIDS, PRESENCE, BRILLIANCE, CREAM or AIR) sets the range to that zone.
    - **On CREAM, 4–16 kHz,** for a smooth, silky top (where a new instance starts).
    - **Move the low handle up into AIR** for air only, without touching the upper mids: 10–12 kHz, where the classic "air" shelf sits; 14–16 kHz if the source is already bright or the "s" sounds jump out. Pull the high handle up to 20 kHz to open the top. (A click on AIR sets 10–20 kHz, the top open.)
-   - **Below 4 kHz** you go further into the zone where harshness lives (2–5 kHz). Use less, and turn Smooth on.
+   - **On PRESENCE, 4–6 kHz,** to bring a voice or an instrument forward; **on BRILLIANCE, 6–20 kHz,** for sparkle and definition.
+   - **Below 4 kHz** you go further into the zone where harshness lives (2–5 kHz): UPPER MIDS sets 2–4 kHz. Use less, and turn Smooth on.
 3. **Use little.** Each 10 % of Crème is about 1 dB of lift on steady material; spiky peaks get less, because they are crushed.
    - **Mix bus or master:** 10–20 % (1–2 dB).
    - **Vocal or a single instrument:** 15–30 % (1.5–3 dB); more only on a dark recording.
@@ -54,7 +55,7 @@ Where the numbers come from:
 
 - Master and mix bus: a high shelf of 1–2 dB from about 10 kHz, moved up to 12–14 kHz if it turns sibilant ([Thomann mastering guide](https://www.thomann.co.uk/onlineexpert_page_mastering_frequency_processing_equaliser_and_filter.html), [Violet Recording](https://violetrecording.com/how-to-fix-a-dull-mix/), [Music Guy Mixing](https://www.musicguymixing.com/?p=1917)).
 - Vocals: a shelf of 1–3 dB from 12 kHz, or from 16 kHz on a bright recording; sibilance at 5–8 kHz and harshness at 2–5 kHz dealt with first ([Avid](https://www.avid.com/resource-center/how-to-eq-vocals), [Sage Audio](https://sageaudio.com/articles/how-to-eq-vocals), [Recording Magazine](https://www.recordingmag.com/resources/recording-info/on-mixing/eq-and-your-vocal-track/)).
-- Frequency zones: presence around 4–6 kHz, air from about 10 kHz ([Audient](https://audient.com/tutorial/frequency-ranges-explained/), [Sound On Sound](https://www.soundonsound.com/techniques/using-eq)).
+- Frequency zones: the upper mids at 2–4 kHz, presence at 4–6 kHz and brilliance at 6–20 kHz, as the top of the spectrum is usually divided up ([Audient](https://audient.com/tutorial/frequency-ranges-explained/)); air from about 10 kHz ([Audient](https://audient.com/tutorial/frequency-ranges-explained/), [Sound On Sound](https://www.soundonsound.com/techniques/using-eq)). These are the UPPER MIDS, PRESENCE, BRILLIANCE and AIR zones.
 - The CREAM zone, about 4–16 kHz: the band that the parallel "crushed top" technique, as it is usually taught, keeps on its parallel bus (an EQ there cuts everything below and above it) before a fast limiter crushes it and it is blended back under the dry track.
 
 ## How it works
@@ -140,7 +141,7 @@ ctest --test-dir build -C Release --output-on-failure
 | Path | Contents |
 | --- | --- |
 | `src/dsp/` | The audio engine. No UI code. |
-| `src/ui/` | The editor, the three looks, the range slider with its CREAM and AIR zones, the BALANCE meter, Smooth's activity lights, the how-to and the settings menu. |
+| `src/ui/` | The editor, the three looks, the range slider with its five clickable zones, the BALANCE meter, Smooth's activity lights, the how-to and the settings menu. |
 | `src/Parameters.*` | Parameter ids, ranges and defaults shared by both. |
 | `src/PluginProcessor.*` | The host-facing plug-in: parameters, state, bypass, latency. |
 | `tests/` | Engine tests. |

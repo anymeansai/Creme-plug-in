@@ -71,12 +71,12 @@ struct Theme
     float balanceZoneLit = 0.3f;    // and while the marker is in it,
     float balanceZoneEdge = 0.45f;  // and the soft ink of the zone's edge
 
-    // The range's zones: the CREAM bracket under the scale (4 to 16 kHz), in the accent at
-    // this opacity; the AIR tint, the accent on the track from 10 to 20 kHz, and in its first
-    // part (10 to 12 kHz, where the low handle usually starts for air)
-    float creamZone = 0.6f;
-    float airZone = 0.14f;
-    float airZoneStart = 0.26f;
+    // The range's zones: a zone's span, the accent tinted around the track at this opacity,
+    // and AIR's first part (10 to 12 kHz, where the low handle usually starts for air) at this;
+    // and the edge of the chip of the zone the range is on, in the accent at this opacity
+    float zoneTint = 0.14f;
+    float airStartTint = 0.26f;
+    float zoneChipEdge = 0.6f;
 
     float smoothActivityDim = 0.3f; // Smooth's activity lights while unlit: the soft ink at this opacity
 

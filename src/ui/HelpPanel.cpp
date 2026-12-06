@@ -44,7 +44,8 @@ namespace
           "after compression and de-essing, on any track, a bus or the master." },
         { "Set the Range on CREAM",
           "(4\xe2\x80\x93" "16\xc2\xa0kHz) for a silky top, or move the low handle up to AIR "
-          "(10\xe2\x80\x93" "20\xc2\xa0kHz) for air only (click a zone to set it)." },
+          "(10\xe2\x80\x93" "20\xc2\xa0kHz) for air only. A click on a chip under the scale sets its "
+          "zone; the upper mids, presence and brilliance are there too." },
         { "Use little.",
           "Each 10\xc2\xa0% is about 1\xc2\xa0" "dB. 10\xe2\x80\x93" "20\xc2\xa0% on a mix or master, "
           "15\xe2\x80\x93" "30\xc2\xa0% on a vocal or one instrument." },

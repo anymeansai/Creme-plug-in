@@ -18,14 +18,19 @@
 //   creme-<look>-smooth-quiet.png      Smooth on and holding back nothing, BALANCE reading -3 dB
 //   creme-<look>-tooltip-balance.png   BALANCE's tooltip, reading -2.5 dB
 //   creme-<look>-tooltip-smooth.png    the Smooth lights' tooltip, holding back 2.1 dB
-//   creme-<look>-tooltip-cream.png     the range's CREAM zone tooltip, the pointer on the zone's name: the representative
+//   creme-<look>-tooltip-cream.png     the range's CREAM zone tooltip, the pointer on the zone's chip: the representative
 //                                      state, the Range at its default
-//   creme-<look>-tooltip-air.png       the range's AIR zone tooltip, the pointer on the zone's name
-//   creme-<look>-hover-cream.png       the representative state with the pointer on CREAM's name: the zone lit, to be clicked
-//   creme-<look>-hover-air.png         the same with the pointer on AIR's name
-//   creme-<look>-zones-smooth.png      both zones in Smooth's accent: the Range at its default, Smooth on
-//   creme-<look>-hover-cream-smooth.png  the same with the pointer on CREAM's name
-//   creme-<look>-hover-air-smooth.png    and on AIR's name
+//   creme-<look>-tooltip-air.png       the range's AIR zone tooltip, the pointer on the zone's chip
+//   creme-<look>-tooltip-upper-mids.png  the UPPER MIDS zone's tooltip (the longest)
+//   creme-<look>-hover-<zone>.png      the representative state with the pointer on a zone's chip: the zone lit, its span
+//                                      shown, to be clicked; <zone> is upper-mids, presence, brilliance, cream and air
+//   creme-<look>-on-presence.png       the Range on the PRESENCE zone (its chip shown as chosen, its span shown)
+//   creme-<look>-on-air-hover-brilliance.png  the Range on AIR, the pointer on BRILLIANCE, whose span takes AIR's in
+//   creme-<look>-zones-smooth.png      the zones in Smooth's accent: the Range at its default (on CREAM), Smooth on
+//   creme-<look>-hover-cream-smooth.png  the same with the pointer on CREAM's chip,
+//   creme-<look>-hover-air-smooth.png    on AIR's,
+//   creme-<look>-hover-upper-mids-smooth.png  and on UPPER MIDS'
+//   creme-<look>-on-brilliance-smooth.png  Smooth on, the Range on BRILLIANCE
 //   creme-<look>-menu.png              with the settings menu open
 //   creme-<look>-help.png              with the how-to open
 //   creme-<look>-edit.png              while a value is being typed
@@ -36,7 +41,7 @@
 //   creme-<look>-live-<size>.png       at 150, 125 and 75 %, one image pixel per logical pixel: Smooth on and
 //                                      holding back 2 dB, BALANCE reading +2.5 dB
 //
-// The first twenty-five are rendered at <pixel-scale> image pixels per logical pixel
+// The first thirty-three are rendered at <pixel-scale> image pixels per logical pixel
 // (default 2, i.e. as on a HiDPI display). Smooth is off in all but those that show it on,
 // the how-to is closed in all but the one that shows it, and the meter has no reading
 // (BALANCE idle, Smooth's lights dim) in all but those that give it one.
@@ -456,7 +461,7 @@ int main (int argc, char* argv[])
                 tooltips->hideTip();
             };
 
-            // One of the range's zones as it is with the pointer on its name: lit. There is no
+            // One of the range's zones as it is with the pointer on its chip: lit. There is no
             // pointer here, so the zone's button is told that it is under one. The action is
             // given the middle of the button.
             const auto withPointerOn = [&] (const char* zoneId, auto&& action)
@@ -474,21 +479,47 @@ int main (int argc, char* argv[])
                 }
             };
 
-            const auto* const creamZone = creme::ui::RangeSlider::creamZoneId;
-            const auto* const airZone = creme::ui::RangeSlider::airZoneId;
+            using creme::ui::RangeSlider;
+            const auto* const creamZone = RangeSlider::creamZoneId;
+            const auto* const airZone = RangeSlider::airZoneId;
+            const auto* const upperMidsZone = RangeSlider::upperMidsZoneId;
+            const auto* const brillianceZone = RangeSlider::brillianceZoneId;
+
+            const auto setRange = [&] (float low, float high)
+            {
+                setParameter (host.state, creme::params::id::lowFreq, creme::params::lowFreqMin);   // (so that the pair is legal throughout)
+                setParameter (host.state, creme::params::id::highFreq, high);
+                setParameter (host.state, creme::params::id::lowFreq, low);
+                pump (50);
+            };
 
             onScreen (makeReading (-2.5f, 2.1f), [&]
             {
                 showTooltip ("balance", { 230, 25 }, "-tooltip-balance");
                 showTooltip ("smooth-activity", { 32, 7 }, "-tooltip-smooth");
                 withPointerOn (airZone, [&] (juce::Point<int> middle) { showTooltip (airZone, middle, "-tooltip-air"); });
+                withPointerOn (upperMidsZone, [&] (juce::Point<int> middle) { showTooltip (upperMidsZone, middle, "-tooltip-upper-mids"); });
             });
 
             // The zones lit: first with Smooth off, in the look's own accent.
             setRepresentativeState (host.state, false);
             pump (50);
-            withPointerOn (creamZone, [&] (juce::Point<int>) { save (base + "-hover-cream", pixelScale); });
-            withPointerOn (airZone, [&] (juce::Point<int>) { save (base + "-hover-air", pixelScale); });
+
+            for (const auto& [zoneId, suffix] : { std::pair (upperMidsZone, "-hover-upper-mids"), std::pair (RangeSlider::presenceZoneId, "-hover-presence"),
+                                                  std::pair (brillianceZone, "-hover-brilliance"), std::pair (creamZone, "-hover-cream"),
+                                                  std::pair (airZone, "-hover-air") })
+            {
+                const auto name = base + suffix;
+                withPointerOn (zoneId, [&] (juce::Point<int>) { save (name, pixelScale); });
+            }
+
+            // The range on a zone: its chip shown as chosen. Then the pointer on another zone,
+            // whose span is shown instead.
+            setRange (RangeSlider::presenceZoneLowHz, RangeSlider::presenceZoneHighHz);
+            save (base + "-on-presence", pixelScale);
+
+            setRange (RangeSlider::airZoneLowHz, RangeSlider::airZoneHighHz);
+            withPointerOn (brillianceZone, [&] (juce::Point<int>) { save (base + "-on-air-hover-brilliance", pixelScale); });
 
             setParameterToDefault (host.state, creme::params::id::lowFreq);
             setParameterToDefault (host.state, creme::params::id::highFreq);
@@ -500,6 +531,10 @@ int main (int argc, char* argv[])
             save (base + "-zones-smooth", pixelScale);
             withPointerOn (creamZone, [&] (juce::Point<int>) { save (base + "-hover-cream-smooth", pixelScale); });
             withPointerOn (airZone, [&] (juce::Point<int>) { save (base + "-hover-air-smooth", pixelScale); });
+            withPointerOn (upperMidsZone, [&] (juce::Point<int>) { save (base + "-hover-upper-mids-smooth", pixelScale); });
+
+            setRange (RangeSlider::brillianceZoneLowHz, RangeSlider::brillianceZoneHighHz);
+            save (base + "-on-brilliance-smooth", pixelScale);
 
             setRepresentativeState (host.state, false);
             pump (50);

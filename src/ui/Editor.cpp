@@ -128,7 +128,7 @@ namespace
         long as it has one; once the tip is up, the tip follows the text.
 
         Only the read-outs that follow the meter are held like this. Elsewhere a different text
-        means a different place, such as the range's two zones, and the tip follows the pointer.
+        means a different place, such as the range's zones, and the tip follows the pointer.
     */
     class Tooltips final : public juce::TooltipWindow
     {

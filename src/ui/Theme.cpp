@@ -59,9 +59,9 @@ namespace
         t.balanceZone = 0.16f;
         t.balanceZoneLit = 0.34f;
         t.balanceZoneEdge = 0.45f;
-        t.creamZone = 0.8f;
-        t.airZone = 0.13f;
-        t.airZoneStart = 0.26f;
+        t.zoneTint = 0.13f;
+        t.airStartTint = 0.26f;
+        t.zoneChipEdge = 0.8f;
         t.smoothActivityDim = 0.28f;
         t.tooltipRadius = 7.0f;
 
@@ -122,9 +122,9 @@ namespace
         t.balanceZone = 0.22f;
         t.balanceZoneLit = 0.45f;
         t.balanceZoneEdge = 0.4f;
-        t.creamZone = 0.95f;
-        t.airZone = 0.2f;
-        t.airZoneStart = 0.4f;
+        t.zoneTint = 0.2f;
+        t.airStartTint = 0.4f;
+        t.zoneChipEdge = 0.95f;
         t.smoothActivityDim = 0.3f;
         t.tooltipRadius = 10.0f;
 
@@ -185,9 +185,9 @@ namespace
         t.balanceZone = 0.14f;
         t.balanceZoneLit = 0.3f;
         t.balanceZoneEdge = 0.4f;
-        t.creamZone = 0.7f;
-        t.airZone = 0.12f;
-        t.airZoneStart = 0.24f;
+        t.zoneTint = 0.12f;
+        t.airStartTint = 0.24f;
+        t.zoneChipEdge = 0.7f;
         t.smoothActivityDim = 0.3f;
         t.tooltipRadius = 4.0f;
 

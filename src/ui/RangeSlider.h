@@ -2,6 +2,8 @@
 
 #include "Skin.h"
 
+#include <array>
+
 namespace creme::ui
 {
 
@@ -17,21 +19,26 @@ namespace creme::ui
       - double-click a handle, or its half of the read-out, to type a value for that edge;
       - double-click the track to reset both edges to their defaults.
 
-    Two zones are marked on it, and they overlap from 10 to 16 kHz:
+    Five zones are named in a row of chips under the scale, and each chip is a button that
+    sets the range to its zone:
+      - UPPER MIDS (2 to 4 kHz), PRESENCE (4 to 6 kHz) and BRILLIANCE (6 to 20 kHz): the top of
+        the spectrum as it is usually divided up, into the upper midrange, the presence range
+        and brilliance;
       - CREAM, about 4 to 16 kHz, where the range sits for a smooth, silky top (and where a
-        new instance starts): a bracket under the scale, with its name in the middle;
-      - AIR, 10 to 20 kHz, for air only: a tint around the track with its name over it, its
-        first part (10 to 12 kHz, where the low handle usually starts for air) a little stronger.
-    A click on a zone sets the range to it, as one gesture on the two parameters: for CREAM
-    on its bracket or its name, for AIR on its name only, with a little room around it. The
-    tint is on the track, and the track stays the handles': a press there moves a handle or
-    the bar as it always did, and so does the wheel, also over AIR's name. Under the pointer
-    a zone lights up and the pointer becomes a hand; clicked, it flashes for a moment. Each
-    zone has a tooltip, is a button to a screen reader (after the two edges), and takes the
-    keyboard focus, where Return or Space presses it. (The edges do not take the focus.)
-    Only Tab gives a zone the focus. A click on a zone leaves the focus where it was, so
-    that Space still reaches the host afterwards, and a click on the rest of the slider
-    does with it what it did before there were zones to press.
+        new instance starts);
+      - AIR, 10 to 20 kHz, for air only.
+    A zone's span is shown as a tint around the track: while its chip is under the pointer
+    (or holds the keyboard focus), and otherwise for the zone the range is on, whose chip is
+    also filled in. AIR's tint is a little stronger in its first part, 10 to 12 kHz, where
+    the low handle usually starts for air. The tint is only drawn: the track stays the
+    handles', and a press there moves a handle or the bar as it always did, and so does the
+    wheel. A click on a chip sets both edges as one gesture on the two parameters. Under the
+    pointer a chip lights up and the pointer becomes a hand; clicked, it flashes for a moment.
+    Each zone has a tooltip, is a button to a screen reader (after the two edges, in the
+    order of the row), and takes the keyboard focus, where Return or Space presses it. (The
+    edges do not take the focus.) Only Tab gives a zone the focus. A click on a zone leaves
+    the focus where it was, so that Space still reaches the host afterwards, and a click on
+    the rest of the slider does with it what it did before there were zones to press.
 
     Every change goes through a juce::ParameterAttachment with a begin/end gesture,
     so host automation and undo behave. The control always draws a legal range, even
@@ -45,7 +52,13 @@ public:
     RangeSlider (Skin&, juce::AudioProcessorValueTreeState&);
     ~RangeSlider() override;
 
-    /** The CREAM zone, in Hz. */
+    /** The zones, in Hz. The first three divide the top of the spectrum up as it usually is. */
+    static constexpr float upperMidsZoneLowHz = 2000.0f;
+    static constexpr float upperMidsZoneHighHz = 4000.0f;
+    static constexpr float presenceZoneLowHz = 4000.0f;
+    static constexpr float presenceZoneHighHz = 6000.0f;
+    static constexpr float brillianceZoneLowHz = 6000.0f;
+    static constexpr float brillianceZoneHighHz = 20000.0f;
     static constexpr float creamZoneLowHz = 4000.0f;
     static constexpr float creamZoneHighHz = 16000.0f;
 
@@ -66,10 +79,16 @@ public:
     void hideValueEditor (bool applyTypedValue);
 
     /** What the zones' tooltips say. */
+    static juce::String getUpperMidsZoneTooltip();
+    static juce::String getPresenceZoneTooltip();
+    static juce::String getBrillianceZoneTooltip();
     static juce::String getCreamZoneTooltip();
     static juce::String getAirZoneTooltip();
 
-    /** The component ids of the two zones' buttons, which are children of the slider. */
+    /** The component ids of the zones' buttons, which are children of the slider. */
+    static constexpr const char* upperMidsZoneId = "range-upper-mids";
+    static constexpr const char* presenceZoneId = "range-presence";
+    static constexpr const char* brillianceZoneId = "range-brilliance";
     static constexpr const char* creamZoneId = "range-cream";
     static constexpr const char* airZoneId = "range-air";
 
@@ -90,7 +109,10 @@ public:
 
 private:
     enum class Part { none, low, high, bar };
-    enum class Zone { none, cream, air };
+    // The zones in the order of the row under the scale, which is also the order of the keys
+    // and of a screen reader.
+    enum class Zone { upperMids = 0, presence, brilliance, cream, air, none };
+    static constexpr size_t numZones = 5;
 
     class EdgeProxy;
     friend class EdgeProxy;
@@ -115,8 +137,8 @@ private:
     Part getNearestHandle (float x) const noexcept;
     ReadoutSpan getReadoutSpan() const;
     Part getReadoutHalfAt (juce::Point<float>) const;
-    juce::Rectangle<int> getCreamZoneArea() const noexcept;
-    juce::Rectangle<int> getAirLabelArea() const noexcept;
+    std::array<juce::Rectangle<float>, numZones> getZoneChips() const;
+    juce::Rectangle<int> getZoneArea (Zone) const;
 
     // Legal values
     float snapLow (float hz) const noexcept;
@@ -130,6 +152,8 @@ private:
     void moveDraggedPartTo (float proportion);
     void setEdgeAsCompleteGesture (bool highEdge, float hz);
     void setRangeToZone (Zone);
+    Range getZoneRange (Zone) const noexcept;
+    Zone getZoneRangeIsOn() const noexcept;
     float getEdge (bool highEdge) const noexcept;
 
     // The moment of light a zone gets when it is pressed
@@ -166,7 +190,7 @@ private:
     juce::Time lastWheelTime;               // of the last wheel movement that was for an edge
 
     std::unique_ptr<EdgeProxy> lowProxy, highProxy;
-    std::unique_ptr<ZoneButton> creamButton, airButton;
+    std::array<std::unique_ptr<ZoneButton>, numZones> zoneButtons;
     Zone flashedZone = Zone::none;              // the zone that was pressed a moment ago,
     juce::uint32 flashStart = 0;                // and when
     std::unique_ptr<ValueEditor> valueEditor;   // there only while a value is being typed
