@@ -82,7 +82,7 @@ Downloads are on the repository's **Releases** page, under **Assets**. Every suc
 
 Download `Creme-<version>-macOS.pkg` and open it. It installs the VST3 (`Creme.vst3`) into `/Library/Audio/Plug-Ins/VST3/` and the Audio Unit (`Creme.component`, for Logic Pro, GarageBand and other AU hosts) into `/Library/Audio/Plug-Ins/Components/`. Then rescan plug-ins in your DAW; Logic Pro and GarageBand pick up a new Audio Unit when they are next opened (if Crème does not appear, restart the Mac once).
 
-The installer is not notarised by Apple, so macOS will not open it with a double-click the first time. Either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
+When the build has the signing secrets, the installer and both plug-ins are signed with a Developer ID and notarised by Apple, and open with a double-click (the release notes say which). Without them the installer is not notarised, so macOS will not open it with a double-click the first time: either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
 ### Windows: installer
 

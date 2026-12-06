@@ -122,21 +122,55 @@ jobs:
           path: pluginval-logs
           if-no-files-found: ignore
 
+      # Developer ID signing and notarisation (SELFIAT LLC). Needs six repository secrets; if
+      # any is missing the step names it and the build carries on unsigned, as before.
+      - name: Set up code signing
+        id: signing
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOS_APP_CERT_P12_BASE64: ${{ secrets.MACOS_APP_CERT_P12_BASE64 }}
+          MACOS_INSTALLER_CERT_P12_BASE64: ${{ secrets.MACOS_INSTALLER_CERT_P12_BASE64 }}
+          MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: bash tools/macos-sign.sh setup
+
       - name: Package
         shell: bash
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
         run: |
           mkdir -p dist
           cd build/Creme_artefacts/Release/VST3
           if [ "$RUNNER_OS" = "macOS" ]; then
-            # JUCE signs the bundle before it writes moduleinfo.json into it, which leaves
-            # the signature's seal broken. Sign again (ad hoc) now that the bundle is complete.
-            codesign --force --sign - Creme.vst3
+            if [ "$SIGNED" = "true" ]; then
+              # Developer ID, hardened runtime and a secure timestamp; then Apple notarises both
+              # bundles (sent together in one zip) and the tickets are stapled to them, so the
+              # zips for manual installs open without a Gatekeeper warning too.
+              bash "$GITHUB_WORKSPACE/tools/macos-sign.sh" sign Creme.vst3 ../AU/Creme.component
+              mkdir -p "$RUNNER_TEMP/notarise/Creme"
+              ditto Creme.vst3 "$RUNNER_TEMP/notarise/Creme/Creme.vst3"
+              ditto ../AU/Creme.component "$RUNNER_TEMP/notarise/Creme/Creme.component"
+              ditto -c -k --keepParent "$RUNNER_TEMP/notarise/Creme" "$RUNNER_TEMP/notarise/Creme-bundles.zip"
+              bash "$GITHUB_WORKSPACE/tools/macos-sign.sh" notarize "$RUNNER_TEMP/notarise/Creme-bundles.zip"
+              bash "$GITHUB_WORKSPACE/tools/macos-sign.sh" staple Creme.vst3 ../AU/Creme.component
+            else
+              # JUCE signs the bundle before it writes moduleinfo.json into it, which leaves
+              # the signature's seal broken. Sign again (ad hoc) now that the bundle is complete.
+              codesign --force --sign - Creme.vst3
+              codesign --force --sign - ../AU/Creme.component
+            fi
             codesign --verify --strict Creme.vst3
             ditto -c -k --keepParent Creme.vst3 "$GITHUB_WORKSPACE/dist/Creme-VST3-macOS.zip"
             cd ../AU
-            codesign --force --sign - Creme.component
             codesign --verify --strict Creme.component
             ditto -c -k --keepParent Creme.component "$GITHUB_WORKSPACE/dist/Creme-AU-macOS.zip"
+            mkdir -p "$GITHUB_WORKSPACE/meta"
+            echo "${SIGNED:-false}" > "$GITHUB_WORKSPACE/meta/macos-signed.txt"
           elif [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "$GITHUB_WORKSPACE/dist/Creme-VST3-Windows.zip" Creme.vst3 > /dev/null
           else
@@ -156,6 +190,10 @@ jobs:
       - name: Build macOS installer
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
         run: |
           version=$(sed -n 's/^project(Creme VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           test -n "$version"
@@ -195,8 +233,21 @@ jobs:
           chmod 755 "$scripts/postinstall"
           cat "$scripts/postinstall"
 
-          pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" \
+          signing=()
+          if [ "$SIGNED" = "true" ]; then
+            signing=(--sign "Developer ID Installer: SELFIAT LLC (2UX2878V62)" --timestamp)
+          fi
+          pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" "${signing[@]}" \
             --identifier com.anymeans.creme.pkg --version "$version" --install-location / "$pkg"
+
+          if [ "$SIGNED" = "true" ]; then
+            pkgutil --check-signature "$pkg"
+            bash tools/macos-sign.sh notarize "$pkg"
+            bash tools/macos-sign.sh staple "$pkg"
+            # What a customer's Mac will say when they double-click it.
+            spctl -a -vvv -t install "$pkg" 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
+            grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl.txt"
+          fi
 
           # Prove it: install it on this machine and validate the installed copies. The copy
           # of the Audio Unit validated earlier is taken away first, so that the system finds
@@ -220,6 +271,19 @@ jobs:
           name: Creme-Installer-macOS
           path: installer/*.pkg
           if-no-files-found: error
+
+      - name: Upload build notes
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: meta-macOS
+          path: meta/
+          if-no-files-found: ignore
+
+      - name: Remove signing keys
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: bash tools/macos-sign.sh cleanup
 
       # A standard Windows installer (Inno Setup, preinstalled on the runner) that puts the
       # VST3 in C:\Program Files\Common Files\VST3. It is not code-signed, so Windows
@@ -284,6 +348,12 @@ jobs:
           pattern: Creme-*
           merge-multiple: true
 
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: meta-macOS
+          path: meta
+
       - name: Publish
         shell: bash
         env:
@@ -298,10 +368,16 @@ jobs:
           if [ ! -f "dist/Creme-$version-Windows-Setup.exe" ]; then echo "::warning::No Windows installer in this build."; fi
           ls dist/* > /dev/null
 
+          if [ "$(cat meta/macos-signed.txt 2> /dev/null)" = "true" ]; then
+            mac_open="It is signed and notarised by Apple: double-click it to install."
+          else
+            mac_open="It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**."
+          fi
+
           cat > notes.md <<EOF
           Crème $version, built from commit ${GITHUB_SHA::7}. VST3 and Audio Unit (AU).
 
-          **macOS:** download \`Creme-$version-macOS.pkg\` and open it. It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**. It installs the VST3 into \`/Library/Audio/Plug-Ins/VST3\` and the Audio Unit (for Logic Pro and GarageBand) into \`/Library/Audio/Plug-Ins/Components\`.
+          **macOS:** download \`Creme-$version-macOS.pkg\` and open it. $mac_open It installs the VST3 into \`/Library/Audio/Plug-Ins/VST3\` and the Audio Unit (for Logic Pro and GarageBand) into \`/Library/Audio/Plug-Ins/Components\`.
 
           **Windows:** download \`Creme-$version-Windows-Setup.exe\` and run it. It is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**. It installs the VST3 into \`C:\\Program Files\\Common Files\\VST3\`.
 
