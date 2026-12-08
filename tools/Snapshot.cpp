@@ -2,7 +2,7 @@
 //
 //   CremeSnapshot <output-dir> [pixel-scale]
 //
-// For each of the three looks it writes
+// For the look ("ember") it writes
 //
 //   creme-<look>.png                   a representative state, window at 100 %
 //   creme-<look>-default.png           every parameter at its default (the Range on the CREAM zone, 4-16 kHz)
@@ -357,7 +357,7 @@ int main (int argc, char* argv[])
     ParameterHost host;
     setRepresentativeState (host.state, false);
 
-    static const char* const names[creme::numThemes] = { "brulee", "whipped", "espresso" };
+    static const char* const names[creme::numThemes] = { "ember" };
 
     auto ok = true;
 

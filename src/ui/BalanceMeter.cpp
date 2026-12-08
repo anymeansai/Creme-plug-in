@@ -340,9 +340,7 @@ void BalanceMeter::paint (juce::Graphics& g)
                    juce::Justification::horizontallyCentred, theme.soft.withMultipliedAlpha (words));
 
     // The scale
-    g.setColour (theme.track);
-    g.fillRoundedRectangle (left - barThickness * 0.5f, barCentreY - barThickness * 0.5f,
-                            right - left + barThickness, barThickness, barThickness * 0.5f);
+    skin.drawTrack (g, { left - barThickness * 0.5f, barCentreY - barThickness * 0.5f, right - left + barThickness, barThickness });
 
     // The balanced zone, which brightens while the marker is in it
     const auto zoneLeft = xForPosition (zoneStart);

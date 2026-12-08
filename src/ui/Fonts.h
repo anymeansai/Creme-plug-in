@@ -10,27 +10,21 @@ namespace creme::ui
 /** The font files embedded in the plug-in. */
 enum class Face
 {
-    frauncesRegular = 0,
-    frauncesSemiBold,
-    frauncesMediumItalic,
-    jostLight,
-    jostRegular,
-    jostMedium,
-    spaceGroteskRegular,
+    spaceGroteskRegular = 0,
     spaceGroteskMedium,
     spaceGroteskSemiBold,
     dmMonoRegular,
     dmMonoMedium
 };
 
-inline constexpr size_t numFaces = 11;
+inline constexpr size_t numFaces = 5;
 
 /** A piece of typography described the way the design does it:
     the em size in logical pixels and the letter-spacing in ems.
 */
 struct TextStyle
 {
-    Face face = Face::jostRegular;
+    Face face = Face::spaceGroteskRegular;
     float size = 12.0f;
     float tracking = 0.0f;
     bool tabularFigures = false;

@@ -15,7 +15,7 @@ struct Shadow
     bool enabled = false;
 };
 
-/** How a knob cap (and the range handles, which are small caps) is finished. */
+/** How the range's handles (small metal caps) are finished, and the glow the main knob gains. */
 struct CapFinish
 {
     // Radial gradient lit from the upper left: highlight at the centre of the light,
@@ -24,14 +24,10 @@ struct CapFinish
     float bodyStop = 0.6f;
 
     Shadow drop;     // cast on the panel
-    Shadow inset;    // bevel inside the edge
-    Shadow glow;     // halo behind the cap
 
-    // While Smooth is on: the glow the main knob gains. The look's own halo takes its colour too.
+    // While Smooth is on: the glow the main knob gains.
     Shadow smoothGlow;
 
-    juce::Colour pointer;
-    float pointerWidth = 3.0f;
 };
 
 /** The typography of one look. */
@@ -42,13 +38,14 @@ struct Typography
     TextStyle tooltip;
 };
 
-/** Everything that differs between the three looks. */
+/** The colours, finishes and type of the look. */
 struct Theme
 {
-    ThemeId id = ThemeId::brulee;
+    ThemeId id = ThemeId::ember;
 
-    juce::String name;          // as shown in the settings menu
-    juce::String logoText;      // "Creme", with the capitalisation the look uses
+    juce::String name;
+    juce::String logoText;      // "CRÈME"
+    juce::String byline;        // the company beside the logo, in the menu header's type
 
     // Panel
     juce::Colour panelTop, panelBottom, edge;

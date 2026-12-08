@@ -1193,15 +1193,12 @@ void RangeSlider::paint (juce::Graphics& g)
     }
 
     // Track, with the enhanced band lit
-    g.setColour (theme.track);
-    g.fillRoundedRectangle (left - trackThickness * 0.5f, y - trackThickness * 0.5f,
-                            right - left + trackThickness, trackThickness, trackThickness * 0.5f);
+    skin.drawTrack (g, { left - trackThickness * 0.5f, y - trackThickness * 0.5f, right - left + trackThickness, trackThickness });
 
     const auto barActive = hoveredPart == Part::bar || draggedPart == Part::bar;
     const auto bandThickness = trackThickness + (barActive ? 2.0f : 0.0f);
 
-    g.setColour (skin.getAccent());
-    g.fillRoundedRectangle (lowX, y - bandThickness * 0.5f, highX - lowX, bandThickness, bandThickness * 0.5f);
+    skin.drawLitBar (g, { lowX, y - bandThickness * 0.5f, highX - lowX, bandThickness });
 
     // Frequency scale
     const auto line = Skin::snapToPixels (g, 1.0f);

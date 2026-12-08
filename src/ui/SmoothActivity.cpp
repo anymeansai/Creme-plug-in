@@ -187,20 +187,16 @@ void SmoothActivity::updateTexts (bool force)
 //==============================================================================
 void SmoothActivity::paint (juce::Graphics& g)
 {
-    const auto& theme = skin.getTheme();
     const auto rowWidth = segmentWidth * static_cast<float> (numSegments) + segmentGap * static_cast<float> (numSegments - 1);
     const auto left = (static_cast<float> (getWidth()) - rowWidth) * 0.5f;
     const auto top = (static_cast<float> (getHeight()) - segmentHeight) * 0.5f;
     const auto lit = segmentsFor (shownDb);
-    const auto accent = skin.getAccent();
-    const auto dim = theme.soft.withAlpha (theme.smoothActivityDim);
 
     for (size_t i = 0; i < numSegments; ++i)
     {
         const juce::Rectangle<float> segment (left + (segmentWidth + segmentGap) * static_cast<float> (i), top, segmentWidth, segmentHeight);
 
-        g.setColour (dim.interpolatedWith (accent, lit[i]).withMultipliedAlpha (smoothAmount));
-        g.fillRoundedRectangle (segment, segmentHeight * 0.4f);
+        skin.drawActivityLight (g, segment, lit[i], smoothAmount);
     }
 }
 

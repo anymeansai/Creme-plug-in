@@ -19,7 +19,7 @@ Done by hand, with an EQ and a limiter on a parallel bus, the trick brings probl
 | **Delta (Δ)** | Plays only what Crème adds, without the dry signal and kept to the range you set: the crushed top on its own, like soloing the parallel bus. Mix and Output still apply. |
 | **Active** | Click-free bypass. |
 | **How to use (?)** | Opens a short how-to inside the plug-in, over the controls. Click it again, press Escape or use the panel's close button to go back. |
-| **Settings (gear)** | Look (Crème Brûlée, Whipped, Espresso) and window size. Both are remembered for every instance. Once this computer is activated, also **Deactivate this computer…** (see **Activation**). |
+| **Settings (gear)** | Window size, remembered for every instance. Once this computer is activated, also **Deactivate this computer…** (see **Activation**). |
 
 Knobs: drag to turn, hold Shift for fine adjustment, double-click to reset, double-click the value to type one.
 
@@ -137,14 +137,14 @@ ctest --test-dir build -C Release --output-on-failure
 
 `CremeTests` measures the audio engine directly: transparency at zero, latency, frequency response at every sample rate, distortion and aliasing limits, bypass behaviour and stability. It also compares the engine with the reference implementation in `reference/`, using the numbers in `tests/data/golden.json` (regenerate them with `python3 reference/make_golden.py`; needs numpy and scipy).
 
-`CremeSnapshot <folder>` renders the interface in every look to PNG files without a host (on Linux, run it under `xvfb-run`).
+`CremeSnapshot <folder>` renders the interface to PNG files without a host (on Linux, run it under `xvfb-run`).
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `src/dsp/` | The audio engine. No UI code. |
-| `src/ui/` | The editor, the three looks, the range slider with its five clickable zones, the BALANCE meter, Smooth's activity lights, the how-to and the settings menu. |
+| `src/ui/` | The editor, the Ember look shared by the AnyMeans plug-ins (`Ember.h`), the range slider with its five clickable zones, the BALANCE meter, Smooth's activity lights, the how-to and the settings menu. |
 | `src/Parameters.*` | Parameter ids, ranges and defaults shared by both. |
 | `src/PluginProcessor.*` | The host-facing plug-in: parameters, state, bypass, latency. |
 | `tests/` | Engine tests. |
@@ -156,4 +156,4 @@ ctest --test-dir build -C Release --output-on-failure
 - **JUCE 8** is dual-licensed: AGPLv3, or a commercial licence from JUCE. Distributing Crème without publishing its source under the AGPLv3 requires a JUCE licence.
 - The **VST3 SDK** bundled with JUCE is used under its own licence. VST is a trademark of Steinberg Media Technologies GmbH.
 - The **AudioUnitSDK** bundled with JUCE (used by the Audio Unit) is © Apple Inc., under the Apache License 2.0. Audio Units and Logic Pro are trademarks of Apple Inc.
-- The embedded fonts (Fraunces, Jost, Space Grotesk, DM Mono) are used under the SIL Open Font License 1.1; see `assets/fonts/OFL-*.txt`.
+- The embedded fonts (Space Grotesk, DM Mono) are used under the SIL Open Font License 1.1; see `assets/fonts/OFL-*.txt`.

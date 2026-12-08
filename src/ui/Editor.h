@@ -9,15 +9,17 @@ namespace creme
 {
 namespace licensing { class Activation; }
 
-/** The three looks, selectable from the settings menu. */
+/** The look. There is one: Ember, the look every AnyMeans plug-in shares (a black chassis,
+    LED rings, light as the only colour). The enum is kept so that a look can be added.
+*/
 enum class ThemeId
 {
-    brulee = 0,   // warm cream and caramel
-    whipped,      // white, minimal, pastel glow
-    espresso      // dark hardware
+    ember = 0
 };
 
-inline constexpr int numThemes = 3;
+inline constexpr int numThemes = 1;
+
+inline constexpr ThemeId defaultTheme = ThemeId::ember;
 
 /** The plug-in window. Depends only on the parameter tree and, if the processor offers one,
     its meter (creme::MeterSource), not on the processor class.

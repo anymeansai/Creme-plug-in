@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Ember.h"
 #include "Fonts.h"
 #include "Theme.h"
 
@@ -61,8 +62,7 @@ namespace metrics
 /** Draws everything in the current look.
 
     One Skin belongs to one editor. It owns the theme, the fonts made for it and the
-    cached bitmaps of the soft, expensive parts (shadows, glow, the dithered panel
-    gradient), which are rebuilt only when the theme or the pixel scale changes.
+    cached bitmaps of the soft, expensive parts (shadows and glow), which are rebuilt only when the theme or the pixel scale changes.
     Hard edges are always drawn as vectors so they stay crisp at any size.
 */
 class Skin final
@@ -107,12 +107,23 @@ public:
     void fillPanel (juce::Graphics&, juce::Rectangle<int> area);
     void drawPanelEdge (juce::Graphics&, juce::Rectangle<int> area) const;
 
-    /** A complete knob: halo, value ring, shadow, cap and pointer.
-        glow is the strength of the halo, 0..1, in looks that have one. While Smooth is on
-        the large knob has a glow of its own as well, in every look.
+    /** The groove under the header, across the panel at y. */
+    void drawHeaderRule (juce::Graphics&, juce::Rectangle<int> panel, int y) const;
+
+    /** The unlit bar of the range and of BALANCE: a pill. */
+    void drawTrack (juce::Graphics&, juce::Rectangle<float> bar) const;
+
+    /** A lit length of such a bar, in the accent: the range between its handles. */
+    void drawLitBar (juce::Graphics&, juce::Rectangle<float> bar) const;
+
+    /** One of Smooth's activity lights: lit is 0 (dim) to 1, presence the opacity of the whole. */
+    void drawActivityLight (juce::Graphics&, juce::Rectangle<float> light, float lit, float presence) const;
+
+    /** A complete knob: Ember's cap in its collar, the ring of LEDs lit up to the value, and
+        the pointer. lit makes the ring brighter (while the knob is in use). While Smooth is
+        on the large knob has a glow as well.
     */
-    void drawKnob (juce::Graphics&, juce::Point<float> centre, KnobSize, float proportion,
-                   float startAngle, float endAngle, float glow, bool showFocus);
+    void drawKnob (juce::Graphics&, juce::Point<float> centre, KnobSize, float proportion, bool lit, bool showFocus);
 
     /** A range-slider handle: a small cap. */
     void drawThumb (juce::Graphics&, juce::Point<float> centre, bool emphasised);
@@ -136,10 +147,9 @@ public:
     void drawResizeGrip (juce::Graphics&, juce::Rectangle<float> area, bool emphasised) const;
 
 private:
-    enum class Sprite { largeShadow = 0, smallShadow, largeGlow, smallGlow, thumbShadow,
-                        largeSecondGlow, smallSecondGlow,   // the look's own halo in the second accent
-                        smoothGlow };                       // the large knob's glow while Smooth is on
-    static constexpr size_t numSprites = 8;
+    enum class Sprite { thumbShadow = 0,    // under a handle of the range
+                        smoothGlow };       // the large knob's glow while Smooth is on
+    static constexpr size_t numSprites = 2;
 
     struct CachedSprite
     {
@@ -150,16 +160,16 @@ private:
 
     const CachedSprite& getSprite (Sprite, float contextScale);
     void drawSprite (juce::Graphics&, Sprite, juce::Point<float> centre, float opacity);
-    void drawCap (juce::Graphics&, juce::Point<float> centre, float radius, float detailScale) const;
+    void drawCap (juce::Graphics&, juce::Point<float> centre, float radius) const;
     void rebuildType();
     void clearCaches();
 
     juce::SharedResourcePointer<FontLibrary> fonts;
+    juce::SharedResourcePointer<ember::Typefaces> emberResources;   // keeps Ember's knob images while a window is open
     Theme theme;
     float smoothAmount = 0.0f;
     std::array<Type, numTextRoles> type;
     std::array<CachedSprite, numSprites> sprites;
-    juce::Image panelStrip;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Skin)
 };

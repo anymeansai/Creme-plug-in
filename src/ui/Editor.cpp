@@ -43,7 +43,6 @@ namespace
     constexpr int tooltipDelay = 600;               // milliseconds the pointer rests before a tooltip shows
 
     constexpr float windowScales[] = { 0.75f, 1.0f, 1.25f, 1.5f };
-    constexpr int themeMenuIdBase = 100;
     constexpr int scaleMenuIdBase = 200;
     constexpr int aboutMenuId = 300;
     constexpr int deactivateMenuId = Editor::deactivateMenuItemId;
@@ -345,9 +344,22 @@ namespace
 
             // Most repaints are a single control redrawing itself, well away from the header.
             if (g.getClipBounds().getY() < layout::controlsTop)
+            {
+                skin.drawHeaderRule (g, getLocalBounds(), layout::controlsTop - 2);
                 skin.drawText (g, ui::TextRole::logo, theme.logoText,
                                static_cast<float> (layout::padX), static_cast<float> (layout::headerCentreY),
                                juce::Justification::left, theme.ink);
+
+                // The company beside it, where the look prints it and there is room before the buttons.
+                const auto bylineLeft = static_cast<float> (layout::padX) + skin.getTextWidth (ui::TextRole::logo, theme.logoText) + 10.0f;
+
+                if (theme.byline.isNotEmpty()
+                    && bylineLeft + skin.getTextWidth (ui::TextRole::menuHeader, theme.byline) + 8.0f <= static_cast<float> (deltaButton.getX()))
+                    skin.drawText (g, ui::TextRole::menuHeader, theme.byline, bylineLeft,
+                                   static_cast<float> (layout::headerCentreY) + (skin.getType (ui::TextRole::logo).capHeight
+                                                                                    - skin.getType (ui::TextRole::menuHeader).capHeight) * 0.5f,
+                                   juce::Justification::left, theme.soft.withAlpha (0.7f));
+            }
         }
 
         void resized() override
@@ -697,13 +709,6 @@ struct Editor::Impl final : private ui::Preferences::Listener,
         juce::PopupMenu menu;
         menu.setLookAndFeel (lookAndFeel.get());
 
-        menu.addSectionHeader ("THEME");
-
-        for (int i = 0; i < numThemes; ++i)
-            menu.addItem (themeMenuIdBase + i, ui::makeTheme (static_cast<ThemeId> (i)).name,
-                          true, static_cast<int> (theme) == i);
-
-        menu.addSeparator();
         menu.addSectionHeader ("WINDOW SIZE");
 
         for (size_t i = 0; i < std::size (windowScales); ++i)
@@ -748,13 +753,7 @@ struct Editor::Impl final : private ui::Preferences::Listener,
 
     void menuFinished (int result)
     {
-        if (result >= themeMenuIdBase && result < themeMenuIdBase + numThemes)
-        {
-            const auto chosen = static_cast<ThemeId> (result - themeMenuIdBase);
-            preferences->setTheme (chosen);     // saves, and tells every open window including this one
-            setTheme (chosen);                  // in case the preference was already this look
-        }
-        else if (result >= scaleMenuIdBase && result < scaleMenuIdBase + static_cast<int> (std::size (windowScales)))
+        if (result >= scaleMenuIdBase && result < scaleMenuIdBase + static_cast<int> (std::size (windowScales)))
         {
             preferences->setWindowScale (windowScales[result - scaleMenuIdBase], true);
         }
@@ -803,7 +802,7 @@ struct Editor::Impl final : private ui::Preferences::Listener,
     Content content;
     juce::Component::SafePointer<juce::Component> resizeCorner;
 
-    ThemeId theme = ThemeId::brulee;
+    ThemeId theme = defaultTheme;
     float currentScale = 1.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Impl)

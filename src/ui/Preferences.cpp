@@ -9,7 +9,7 @@ namespace
     constexpr const char* themeKey = "theme";
     constexpr const char* scaleKey = "windowScale";
 
-    constexpr const char* themeNames[numThemes] = { "brulee", "whipped", "espresso" };
+    constexpr const char* themeNames[numThemes] = { "ember" };     // a look stored by an older version that is gone now reads as this one
 
     juce::PropertiesFile::Options fileOptions (juce::InterProcessLock& lock)
     {

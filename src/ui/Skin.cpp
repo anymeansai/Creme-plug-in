@@ -1,14 +1,30 @@
 #include "Skin.h"
 
+#include "CremeAssets.h"
+
 #include <cmath>
 #include <vector>
+
+// Ember's two typefaces, from the fonts embedded in the plug-in. (Nothing here is set in the
+// light weight of DM Mono, which is not embedded: the regular stands in for it.)
+ember::FontSources ember::fontSources()
+{
+    namespace assets = CremeAssets;
+
+    FontSources sources;
+    sources.labelRegular  = { assets::SpaceGroteskRegular_ttf,  static_cast<size_t> (assets::SpaceGroteskRegular_ttfSize) };
+    sources.labelMedium   = { assets::SpaceGroteskMedium_ttf,   static_cast<size_t> (assets::SpaceGroteskMedium_ttfSize) };
+    sources.labelSemibold = { assets::SpaceGroteskSemiBold_ttf, static_cast<size_t> (assets::SpaceGroteskSemiBold_ttfSize) };
+    sources.monoLight     = { assets::DMMonoRegular_ttf,        static_cast<size_t> (assets::DMMonoRegular_ttfSize) };
+    sources.monoRegular   = { assets::DMMonoRegular_ttf,        static_cast<size_t> (assets::DMMonoRegular_ttfSize) };
+    sources.monoMedium    = { assets::DMMonoMedium_ttf,         static_cast<size_t> (assets::DMMonoMedium_ttfSize) };
+    return sources;
+}
 
 namespace creme::ui
 {
 namespace
 {
-    constexpr int panelStripWidth = 128;
-
     //==============================================================================
     /** exp (-x) * I0 (x): the exponentially scaled modified Bessel function of the first
         kind and order zero, from the polynomial approximations in Abramowitz & Stegun 9.8.
@@ -107,38 +123,6 @@ namespace
         return image;
     }
 
-    /** A narrow, tileable strip of the panel's vertical gradient, dithered so that the slow
-        ramp shows no banding (most visible in the dark look).
-    */
-    juce::Image renderPanelStrip (juce::Colour top, juce::Colour bottom, int heightInPixels)
-    {
-        juce::Image image (juce::Image::RGB, panelStripWidth, heightInPixels, false);
-        juce::Image::BitmapData pixels (image, juce::Image::BitmapData::writeOnly);
-        juce::Random random (0x5eedc0de);
-
-        const float from[3] = { static_cast<float> (top.getRed()),    static_cast<float> (top.getGreen()),    static_cast<float> (top.getBlue()) };
-        const float to[3]   = { static_cast<float> (bottom.getRed()), static_cast<float> (bottom.getGreen()), static_cast<float> (bottom.getBlue()) };
-
-        for (int y = 0; y < heightInPixels; ++y)
-        {
-            const auto t = heightInPixels > 1 ? static_cast<float> (y) / static_cast<float> (heightInPixels - 1) : 0.0f;
-
-            for (int x = 0; x < panelStripWidth; ++x)
-            {
-                // Triangular noise of +/- one level, applied before rounding.
-                const auto noise = random.nextFloat() - random.nextFloat();
-                juce::uint8 level[3];
-
-                for (int c = 0; c < 3; ++c)
-                    level[c] = static_cast<juce::uint8> (juce::jlimit (0, 255, juce::roundToInt (from[c] + (to[c] - from[c]) * t + noise)));
-
-                pixels.setPixelColour (x, y, juce::Colour (level[0], level[1], level[2]));
-            }
-        }
-
-        return image;
-    }
-
     float measureCapHeight (const juce::Font& font, float fallback)
     {
         juce::GlyphArrangement glyphs;
@@ -155,41 +139,12 @@ namespace
     {
         return { centre.x - radius, centre.y - radius, radius * 2.0f, radius * 2.0f };
     }
-
-    /** A gradient that reproduces an inset box-shadow of a round shape: the complement of
-        the blurred, offset disc. Fill the shape itself with it.
-    */
-    juce::ColourGradient makeInsetGradient (juce::Point<float> centre, float radius, float offsetY, float blur, juce::Colour colour)
-    {
-        const auto sigma = juce::jmax (0.05f, blur * 0.5f);
-        const auto origin = centre.translated (0.0f, offsetY);
-        const auto reach = radius + std::abs (offsetY) + 1.0f;   // the farthest point of the shape from the shifted centre
-
-        juce::ColourGradient gradient (colour.withAlpha (0.0f), origin.x, origin.y,
-                                       colour, origin.x + reach, origin.y, true);
-
-        constexpr int stops = 12;
-
-        for (int i = 0; i <= stops; ++i)
-        {
-            const auto distance = radius + sigma * 3.0f * (static_cast<float> (2 * i) / stops - 1.0f);
-            const auto position = distance / reach;
-
-            if (position <= 0.0f || position >= 1.0f)
-                continue;
-
-            const auto exposed = 0.5f * std::erfc ((radius - distance) / (sigma * 1.41421356f));
-            gradient.addColour (static_cast<double> (position), colour.withMultipliedAlpha (exposed));
-        }
-
-        return gradient;
-    }
 }
 
 //==============================================================================
 Skin::Skin()
 {
-    setTheme (ThemeId::brulee);
+    setTheme (defaultTheme);
 }
 
 Skin::~Skin() = default;
@@ -231,8 +186,6 @@ void Skin::clearCaches()
 {
     for (auto& sprite : sprites)
         sprite = {};
-
-    panelStrip = {};
 }
 
 const Type& Skin::getType (TextRole role) const noexcept
@@ -317,25 +270,7 @@ void Skin::fillPanel (juce::Graphics& g, juce::Rectangle<int> area)
     if (area.isEmpty())
         return;
 
-    if (theme.panelTop == theme.panelBottom)
-    {
-        g.setColour (theme.panelTop);
-        g.fillRect (area);
-        return;
-    }
-
-    const auto heightInPixels = juce::jlimit (1, 16384, juce::roundToInt (static_cast<float> (area.getHeight()) * getPixelScale (g)));
-
-    if (panelStrip.isNull() || panelStrip.getHeight() != heightInPixels)
-        panelStrip = renderPanelStrip (theme.panelTop, theme.panelBottom, heightInPixels);
-
-    // One image pixel per physical pixel, so the dither survives untouched.
-    const auto toLogical = static_cast<float> (area.getHeight()) / static_cast<float> (heightInPixels);
-
-    g.setFillType (juce::FillType (panelStrip,
-                                   juce::AffineTransform::scale (toLogical)
-                                       .translated (static_cast<float> (area.getX()), static_cast<float> (area.getY()))));
-    g.fillRect (area);
+    ember::chassis (g, area.toFloat());
 }
 
 void Skin::drawPanelEdge (juce::Graphics& g, juce::Rectangle<int> area) const
@@ -348,6 +283,61 @@ void Skin::drawPanelEdge (juce::Graphics& g, juce::Rectangle<int> area) const
     g.fillRect (r.withTop (r.getBottom() - line));
     g.fillRect (r.withWidth (line));
     g.fillRect (r.withLeft (r.getRight() - line));
+
+    // The chassis catches the light along its top edge, just inside the dark one.
+    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.fillRect (r.reduced (line, 0.0f).withY (r.getY() + line).withHeight (line));
+}
+
+void Skin::drawHeaderRule (juce::Graphics& g, juce::Rectangle<int> panel, int y) const
+{
+    ember::grooveH (g, static_cast<float> (panel.getX() + 1), static_cast<float> (y), static_cast<float> (panel.getWidth() - 2));
+}
+
+void Skin::drawTrack (juce::Graphics& g, juce::Rectangle<float> bar) const
+{
+    const auto radius = bar.getHeight() * 0.5f;
+
+    // A slot in the chassis: black, lit along its lower edge.
+    g.setColour (juce::Colours::white.withAlpha (0.085f));
+    g.fillRoundedRectangle (bar.expanded (1.0f).translated (0.0f, 1.0f), radius + 1.0f);
+    g.setColour (juce::Colour (0xff040506));
+    g.fillRoundedRectangle (bar.expanded (1.0f), radius + 1.0f);
+    g.setColour (theme.track.withAlpha (0.55f));
+    g.fillRoundedRectangle (bar, radius);
+}
+
+void Skin::drawLitBar (juce::Graphics& g, juce::Rectangle<float> bar) const
+{
+    const auto radius = bar.getHeight() * 0.5f;
+    const auto accent = getAccent();
+
+    // It glows: the light it throws on the chassis, then the bar, brightest along its top.
+    g.setColour (accent.withAlpha (0.1f));
+    g.fillRoundedRectangle (bar.expanded (4.0f), radius + 4.0f);
+    g.setColour (accent.withAlpha (0.2f));
+    g.fillRoundedRectangle (bar.expanded (2.0f), radius + 2.0f);
+
+    g.setGradientFill (juce::ColourGradient (accent.interpolatedWith (juce::Colours::white, 0.35f), 0.0f, bar.getY(),
+                                             accent, 0.0f, bar.getBottom(), false));
+    g.fillRoundedRectangle (bar, radius);
+}
+
+void Skin::drawActivityLight (juce::Graphics& g, juce::Rectangle<float> light, float lit, float presence) const
+{
+    const auto amount = juce::jlimit (0.0f, 1.0f, lit);
+    const auto accent = getAccent();
+    const auto dim = theme.soft.withAlpha (theme.smoothActivityDim);
+    const auto radius = light.getHeight() * 0.4f;
+
+    if (amount > 0.01f)
+    {
+        g.setColour (accent.withAlpha (0.22f * amount * presence));
+        g.fillRoundedRectangle (light.expanded (2.5f), radius + 2.5f);
+    }
+
+    g.setColour (dim.interpolatedWith (accent, amount).withMultipliedAlpha (presence));
+    g.fillRoundedRectangle (light, radius);
 }
 
 //==============================================================================
@@ -364,10 +354,7 @@ const Skin::CachedSprite& Skin::getSprite (Sprite id, float contextScale)
         return sprite;
 
     const auto largeCap = metrics::largeKnobDiameter * metrics::capRatio * 0.5f;
-    const auto smallCap = metrics::smallKnobDiameter * metrics::capRatio * 0.5f;
     const auto& cap = theme.cap;
-
-    const auto secondGlow = cap.smoothGlow.colour.withAlpha (1.0f);
 
     auto radius = largeCap;
     auto blur = 0.0f;
@@ -376,18 +363,16 @@ const Skin::CachedSprite& Skin::getSprite (Sprite id, float contextScale)
 
     switch (id)
     {
-        case Sprite::largeShadow:   radius = largeCap;  blur = cap.drop.blur;         colour = cap.drop.colour;               wanted = cap.drop.enabled;  break;
-        case Sprite::smallShadow:   radius = smallCap;  blur = cap.drop.blur * 0.8f;  colour = cap.drop.colour;               wanted = cap.drop.enabled;  break;
-        case Sprite::largeGlow:     radius = largeCap;  blur = cap.glow.blur;         colour = cap.glow.colour.withAlpha (1.0f); wanted = cap.glow.enabled;  break;
-        case Sprite::smallGlow:     radius = smallCap;  blur = cap.glow.blur * 0.6f;  colour = cap.glow.colour.withAlpha (1.0f); wanted = cap.glow.enabled;  break;
         case Sprite::thumbShadow:   radius = metrics::thumbDiameter * 0.5f;
                                     blur = cap.drop.blur * 0.45f;
                                     colour = cap.drop.colour;
                                     wanted = cap.drop.enabled;
                                     break;
-        case Sprite::largeSecondGlow:   radius = largeCap;  blur = cap.glow.blur;         colour = secondGlow;  wanted = cap.glow.enabled;        break;
-        case Sprite::smallSecondGlow:   radius = smallCap;  blur = cap.glow.blur * 0.6f;  colour = secondGlow;  wanted = cap.glow.enabled;        break;
-        case Sprite::smoothGlow:        radius = largeCap;  blur = cap.smoothGlow.blur;   colour = secondGlow;  wanted = cap.smoothGlow.enabled;  break;
+        case Sprite::smoothGlow:    radius = largeCap;
+                                    blur = cap.smoothGlow.blur;
+                                    colour = cap.smoothGlow.colour.withAlpha (1.0f);
+                                    wanted = cap.smoothGlow.enabled;
+                                    break;
     }
 
     sprite = {};
@@ -413,105 +398,37 @@ void Skin::drawSprite (juce::Graphics& g, Sprite id, juce::Point<float> centre, 
     g.drawImage (sprite.image, squareAround (centre, sprite.halfExtent));
 }
 
-void Skin::drawCap (juce::Graphics& g, juce::Point<float> centre, float radius, float detailScale) const
+void Skin::drawCap (juce::Graphics& g, juce::Point<float> centre, float radius) const
 {
     const auto& cap = theme.cap;
     const auto bounds = squareAround (centre, radius);
 
-    if (cap.highlight == cap.shade)
-    {
-        g.setColour (cap.body);
-    }
-    else
-    {
-        // Lit from the upper left; the gradient reaches the farthest corner of the cap's box.
-        const auto lightX = bounds.getX() + bounds.getWidth() * 0.35f;
-        const auto lightY = bounds.getY() + bounds.getHeight() * 0.28f;
-        const auto reach = bounds.getWidth() * std::hypot (0.65f, 0.72f);
+    // Lit from the upper left; the gradient reaches the farthest corner of the cap's box.
+    const auto lightX = bounds.getX() + bounds.getWidth() * 0.35f;
+    const auto lightY = bounds.getY() + bounds.getHeight() * 0.28f;
+    const auto reach = bounds.getWidth() * std::hypot (0.65f, 0.72f);
 
-        juce::ColourGradient gradient (cap.highlight, lightX, lightY, cap.shade, lightX + reach, lightY, true);
-        gradient.addColour (static_cast<double> (cap.bodyStop), cap.body);
-        g.setGradientFill (gradient);
-    }
-
+    juce::ColourGradient gradient (cap.highlight, lightX, lightY, cap.shade, lightX + reach, lightY, true);
+    gradient.addColour (static_cast<double> (cap.bodyStop), cap.body);
+    g.setGradientFill (gradient);
     g.fillEllipse (bounds);
-
-    if (cap.inset.enabled)
-    {
-        g.setGradientFill (makeInsetGradient (centre, radius,
-                                              cap.inset.offsetY * detailScale,
-                                              cap.inset.blur * detailScale,
-                                              cap.inset.colour));
-        g.fillEllipse (bounds);
-    }
 }
 
-void Skin::drawKnob (juce::Graphics& g, juce::Point<float> centre, KnobSize size, float proportion,
-                     float startAngle, float endAngle, float glow, bool showFocus)
+void Skin::drawKnob (juce::Graphics& g, juce::Point<float> centre, KnobSize size, float proportion, bool lit, bool showFocus)
 {
-    const auto& cap = theme.cap;
     const auto large = size == KnobSize::large;
     const auto diameter = metrics::knobDiameter (size);
-    const auto ringWidth = metrics::ringWidth (size);
-    const auto capRadius = diameter * metrics::capRatio * 0.5f;
     const auto position = juce::jlimit (0.0f, 1.0f, proportion);
-    const auto angle = startAngle + position * (endAngle - startAngle);
 
-    // Halo behind everything. As Smooth comes on it turns to the second accent, and the
-    // large knob gains a glow in every look.
-    if (cap.glow.enabled)
-    {
-        const auto opacity = cap.glow.colour.getFloatAlpha() * juce::jmax (0.0f, glow);
-
-        drawSprite (g, large ? Sprite::largeGlow : Sprite::smallGlow, centre, opacity * (1.0f - smoothAmount));
-        drawSprite (g, large ? Sprite::largeSecondGlow : Sprite::smallSecondGlow, centre, opacity * smoothAmount);
-    }
-
+    // While Smooth is on, the large knob gains a glow.
     if (large)
-        drawSprite (g, Sprite::smoothGlow, centre, cap.smoothGlow.colour.getFloatAlpha() * smoothAmount);
+        drawSprite (g, Sprite::smoothGlow, centre, theme.cap.smoothGlow.colour.getFloatAlpha() * smoothAmount);
 
-    // Value ring: the track first, then the lit part over it
-    {
-        const auto radius = (diameter - ringWidth) * 0.5f;
-        const juce::PathStrokeType stroke (ringWidth, juce::PathStrokeType::curved, juce::PathStrokeType::butt);
-
-        juce::Path track;
-        track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f,
-                             juce::jmax (startAngle, angle - 0.03f), endAngle, true);
-        g.setColour (theme.track);
-        g.strokePath (track, stroke);
-
-        if (angle - startAngle > 0.002f)
-        {
-            juce::Path lit;
-            lit.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, angle, true);
-            g.setColour (getAccent());
-            g.strokePath (lit, stroke);
-        }
-    }
-
-    // Shadow cast by the cap
-    if (cap.drop.enabled)
-        drawSprite (g, large ? Sprite::largeShadow : Sprite::smallShadow,
-                    centre.translated (0.0f, cap.drop.offsetY * (large ? 1.0f : 0.8f)), 1.0f);
-
-    drawCap (g, centre, capRadius, 1.0f);
-
-    // Pointer
-    {
-        const auto capDiameter = capRadius * 2.0f;
-        const auto width = cap.pointerWidth;
-
-        juce::Path pointer;
-        pointer.addRoundedRectangle (centre.x - width * 0.5f,
-                                     centre.y - capRadius + capDiameter * 0.09f,
-                                     width,
-                                     capDiameter * 0.24f,
-                                     juce::jmin (2.0f, width * 0.5f));
-
-        g.setColour (cap.pointer);
-        g.fillPath (pointer, juce::AffineTransform::rotation (angle, centre.x, centre.y));
-    }
+    // Ember's knob: a dark cap in a metal collar (knurled on the large one), a ring of LEDs
+    // lit up to the value along the heat ramp, and a lit pointer.
+    ember::drawKnobBody (g, centre, juce::roundToInt (diameter), large);
+    ember::ledRing (g, centre, diameter, position, large ? 31 : 13, large ? 4.2f : 2.8f, lit);
+    ember::knobPointer (g, centre, diameter, position, large);
 
     if (showFocus)
     {
@@ -533,7 +450,24 @@ void Skin::drawThumb (juce::Graphics& g, juce::Point<float> centre, bool emphasi
     if (theme.cap.drop.enabled)
         drawSprite (g, Sprite::thumbShadow, centre.translated (0.0f, theme.cap.drop.offsetY * 0.4f), 1.0f);
 
-    drawCap (g, centre, radius, 0.6f);
+    // A small metal cap with a lamp in its middle, in the accent.
+    const auto accent = getAccent();
+
+    g.setColour (juce::Colours::black.withAlpha (0.7f));
+    g.fillEllipse (squareAround (centre, radius + 1.0f));
+
+    drawCap (g, centre, radius);
+
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (emphasised ? 0.42f : 0.3f), 0.0f, centre.y - radius,
+                                             juce::Colours::white.withAlpha (0.0f), 0.0f, centre.y - radius * 0.3f, false));
+    g.drawEllipse (squareAround (centre, radius - 0.5f), 1.0f);
+
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.fillEllipse (squareAround (centre, 3.6f));
+    g.setColour (accent.withAlpha (0.35f));
+    g.fillEllipse (squareAround (centre, 3.6f));
+    g.setColour (accent.interpolatedWith (juce::Colours::white, 0.45f));
+    g.fillEllipse (squareAround (centre, 2.1f));
 }
 
 //==============================================================================
@@ -543,17 +477,54 @@ void Skin::drawSwitch (juce::Graphics& g, juce::Rectangle<float> area, float pos
     const auto inset = area.getHeight() / 9.0f;     // 2 around the thumb of the header's switch
     const auto thumb = area.getHeight() - inset * 2.0f;
 
-    g.setColour (theme.track.interpolatedWith (getAccent(), on));
-    g.fillRoundedRectangle (area, area.getHeight() * 0.5f);
+    // A slide switch: a slot in the chassis and a metal thumb that lights up as it goes on.
+    const auto radius = area.getHeight() * 0.5f;
+    const auto accent = getAccent();
+    const auto white = [] (float alpha) { return juce::Colours::white.withAlpha (alpha); };
+    const auto black = [] (float alpha) { return juce::Colours::black.withAlpha (alpha); };
 
-    g.setColour (theme.switchThumb);
-    g.fillEllipse (area.getX() + inset + (area.getWidth() - inset * 2.0f - thumb) * on,
-                   area.getY() + inset, thumb, thumb);
+    g.setColour (white (0.085f));
+    g.fillRoundedRectangle (area.translated (0.0f, 1.0f), radius);
+    g.setColour (ember::col::well);
+    g.fillRoundedRectangle (area, radius);
+
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        juce::Path slot;
+        slot.addRoundedRectangle (area, radius);
+        g.reduceClipRegion (slot);
+        g.setGradientFill (juce::ColourGradient (black (0.95f), 0.0f, area.getY(), black (0.0f), 0.0f, area.getY() + 3.0f, false));
+        g.fillRect (area.withHeight (4.0f));
+    }
+
+    g.setColour (accent.withAlpha (0.5f * on));
+    g.drawRoundedRectangle (area.reduced (0.5f), radius - 0.5f, 1.0f);
+
+    const auto knob = juce::Rectangle<float> (area.getX() + inset + (area.getWidth() - inset * 2.0f - thumb) * on,
+                                              area.getY() + inset, thumb, thumb);
+
+    // The light it throws while on, and the shadow under it.
+    g.setColour (accent.withAlpha (0.16f * on));
+    g.fillEllipse (knob.expanded (4.0f));
+    g.setColour (accent.withAlpha (0.3f * on));
+    g.fillEllipse (knob.expanded (2.0f));
+    g.setColour (black (0.7f));
+    g.fillEllipse (knob.translated (0.0f, 1.0f));
+
+    const auto lightX = knob.getX() + thumb * 0.35f;
+    const auto lightY = knob.getY() + thumb * 0.3f;
+    const auto mix = [on] (juce::Colour off, juce::Colour lit) { return off.interpolatedWith (lit, on); };
+
+    juce::ColourGradient metal (mix (juce::Colour (0xff6e7381), accent.interpolatedWith (juce::Colours::white, 0.75f)), lightX, lightY,
+                                mix (juce::Colour (0xff2a2d35), accent.darker (0.45f)), lightX + thumb * 0.9f, lightY, true);
+    metal.addColour (0.55, mix (juce::Colour (0xff454953), accent));
+    g.setGradientFill (metal);
+    g.fillEllipse (knob);
 
     if (showFocus)
     {
         g.setColour (theme.ink.withAlpha (0.45f));
-        g.drawRoundedRectangle (area.expanded (3.0f), area.getHeight() * 0.5f + 3.0f, 1.25f);
+        g.drawRoundedRectangle (area.expanded (3.0f), radius + 3.0f, 1.25f);
     }
 }
 

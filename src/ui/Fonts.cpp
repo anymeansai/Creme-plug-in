@@ -15,12 +15,6 @@ FontLibrary::FontLibrary()
         jassert (typefaces[static_cast<size_t> (face)] != nullptr);
     };
 
-    load (Face::frauncesRegular,      CremeAssets::FrauncesRegular_ttf,      CremeAssets::FrauncesRegular_ttfSize);
-    load (Face::frauncesSemiBold,     CremeAssets::FrauncesSemiBold_ttf,     CremeAssets::FrauncesSemiBold_ttfSize);
-    load (Face::frauncesMediumItalic, CremeAssets::FrauncesMediumItalic_ttf, CremeAssets::FrauncesMediumItalic_ttfSize);
-    load (Face::jostLight,            CremeAssets::JostLight_ttf,            CremeAssets::JostLight_ttfSize);
-    load (Face::jostRegular,          CremeAssets::JostRegular_ttf,          CremeAssets::JostRegular_ttfSize);
-    load (Face::jostMedium,           CremeAssets::JostMedium_ttf,           CremeAssets::JostMedium_ttfSize);
     load (Face::spaceGroteskRegular,  CremeAssets::SpaceGroteskRegular_ttf,  CremeAssets::SpaceGroteskRegular_ttfSize);
     load (Face::spaceGroteskMedium,   CremeAssets::SpaceGroteskMedium_ttf,   CremeAssets::SpaceGroteskMedium_ttfSize);
     load (Face::spaceGroteskSemiBold, CremeAssets::SpaceGroteskSemiBold_ttf, CremeAssets::SpaceGroteskSemiBold_ttfSize);

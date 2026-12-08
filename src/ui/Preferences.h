@@ -53,7 +53,7 @@ private:
     std::unique_ptr<juce::PropertiesFile> file;
     juce::ListenerList<Listener> listeners;
 
-    ThemeId theme = ThemeId::brulee;
+    ThemeId theme = defaultTheme;
     float windowScale = 1.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Preferences)

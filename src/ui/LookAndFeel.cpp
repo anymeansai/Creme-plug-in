@@ -166,7 +166,7 @@ void CremeLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int wi
         const auto centre = knob->getRingCentre();
 
         skin.drawKnob (g, centre, knob->getKnobSize(), sliderPosProportional,
-                       rotaryStartAngle, rotaryEndAngle, knob->getGlowLevel(), knob->shouldShowFocus());
+                       knob->getGlowLevel() > 0.5f, knob->shouldShowFocus());
 
         skin.drawText (g, TextRole::label, knob->getCaption(), centre.x, knob->getCaptionCentreY(),
                        juce::Justification::horizontallyCentred, skin.getTheme().soft);
