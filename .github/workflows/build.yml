@@ -201,7 +201,9 @@ jobs:
               bash "$GITHUB_WORKSPACE/tools/macos-sign.sh" staple Creme.vst3 ../AU/Creme.component
             else
               # JUCE signs the bundle before it writes moduleinfo.json into it, which leaves
-              # the signature's seal broken. Sign again (ad hoc) now that the bundle is complete.
+              # the signature's seal broken (JUCE 8.0.18 still does: its VST3 manifest helper is now
+              # built as a project of its own, but runs after the signing step as before). Sign
+              # again (ad hoc) now that the bundle is complete.
               codesign --force --sign - Creme.vst3
               codesign --force --sign - ../AU/Creme.component
             fi

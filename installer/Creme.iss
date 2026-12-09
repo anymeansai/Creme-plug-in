@@ -44,6 +44,9 @@ UninstallFilesDir={commonappdata}\AnyMeans\Crème\uninstall
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+; Windows 10 version 1607 (build 14393) or later: the oldest Windows the plug-in loads on, the
+; minimum of the JUCE it is built with (8.0.13 and later).
+MinVersion=10.0.14393
 OutputDir={#OutputDir}
 OutputBaseFilename=Creme-{#AppVersion}-Windows-Setup
 Compression=lzma2/max

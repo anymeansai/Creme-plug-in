@@ -30,7 +30,7 @@ namespace
     {
         explicit Instance (std::shared_ptr<Activation> activation)
             : processor (std::move (activation)),
-              editor (dynamic_cast<creme::Editor*> (processor.createEditorIfNeeded()))
+              editor (dynamic_cast<creme::Editor*> (processor.createEditorAndMakeActive()))
         {
             CHECK (editor != nullptr);
         }

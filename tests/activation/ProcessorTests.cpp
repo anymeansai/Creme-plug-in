@@ -332,7 +332,7 @@ CREME_TEST (theBuildSwitchDecidesThePlugIn)
         CHECK (processor->getUpdateChecker()->getOptions().delayMs >= 500);
 
         // No editor panel and no menu item for it either.
-        std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditorIfNeeded());
+        std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditorAndMakeActive());
         auto* creme = dynamic_cast<creme::Editor*> (editor.get());
         CHECK (creme != nullptr);
 

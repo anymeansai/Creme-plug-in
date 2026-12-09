@@ -94,7 +94,7 @@ When the build has the signing secrets, the installer and both plug-ins are sign
 
 ### Windows: installer
 
-Download `Creme-<version>-Windows-Setup.exe` and run it. After the licence agreement and the privacy policy, it installs `Creme.vst3` into `C:\Program Files\Common Files\VST3\`, where every Windows host looks, and the licence agreement, the privacy policy and the third-party notices into `C:\Program Files\AnyMeans Audio\Crème\`. Then rescan plug-ins in your DAW. To remove it, use **Settings > Apps > Installed apps > Crème**: that removes all of it.
+Download `Creme-<version>-Windows-Setup.exe` and run it. After the licence agreement and the privacy policy, it installs `Creme.vst3` into `C:\Program Files\Common Files\VST3\`, where every Windows host looks, and the licence agreement, the privacy policy and the third-party notices into `C:\Program Files\AnyMeans Audio\Crème\`. Then rescan plug-ins in your DAW. To remove it, use **Settings > Apps > Installed apps > Crème**: that removes all of it. Crème needs 64-bit Windows 10 version 1607 or later.
 
 The installer is not code-signed, so Windows may show "Windows protected your PC" the first time. Click **More info**, then **Run anyway**.
 
@@ -121,7 +121,7 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Creme.compone
 
 ## Build from source
 
-Requirements: CMake 3.22 or newer and a C++17 compiler (Xcode, Visual Studio 2022, or GCC/Clang). JUCE 8 is downloaded automatically.
+Requirements: CMake 3.22 or newer and a C++17 compiler (Xcode, Visual Studio 2022, or GCC/Clang). JUCE 8.0.18 (pinned in `CMakeLists.txt`) is downloaded automatically.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -165,4 +165,4 @@ ctest --test-dir build -C Release --output-on-failure
 
 Crème is proprietary software, © 2026 AnyMeans Audio, all rights reserved. It is free, and it is licensed, not sold, under the End User Licence Agreement in [LICENSE](LICENSE) (also [legal/EULA.md](legal/EULA.md)). Releases before 0.2.0 keep the terms they were published with. The privacy policy is [legal/PRIVACY.md](legal/PRIVACY.md). Both installers show the two texts exactly as written there, and every download carries them.
 
-The third-party components in Crème (JUCE, the VST3 SDK, the AudioUnitSDK, Monocypher, the fonts, and the libraries that come with JUCE) keep their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The third-party components in Crème (JUCE, the VST3 SDK, the AudioUnitSDK, Monocypher, the fonts, and the libraries that come with JUCE) keep their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The VST3 SDK that comes with JUCE 8.0.18 (version 3.8.0) is under the MIT License, so there is no licence agreement with Steinberg to sign.

@@ -1018,11 +1018,14 @@ int main (int argc, char* argv[])
                     ok = false;
                 }
 
+                // This window is on screen, so the Smooth switch glides over (130 ms) and the accent
+                // comes in with it: wait until it is all the way there. (After 100 ms the picture
+                // caught it on the way, a little further on some runs than others.)
                 setRepresentativeState (host.state, false, false, true);
-                pump (100);
+                pump (250);
                 saveWindow (*window, base + "-smooth", pixelScale);
                 setRepresentativeState (host.state, false);
-                pump (100);
+                pump (250);
 
                 if (auto* help = dynamic_cast<juce::Button*> (findComponentWithId (*window, "help")))
                 {

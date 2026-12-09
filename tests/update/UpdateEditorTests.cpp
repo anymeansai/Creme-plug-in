@@ -33,7 +33,7 @@ namespace
         explicit Window (std::shared_ptr<UpdateChecker> checker,
                          std::shared_ptr<creme::licensing::Activation> activation = nullptr)
             : processor (std::move (activation), std::move (checker)),
-              editor (dynamic_cast<creme::Editor*> (processor.createEditorIfNeeded()))
+              editor (dynamic_cast<creme::Editor*> (processor.createEditorAndMakeActive()))
         {
             CHECK (editor != nullptr);
         }

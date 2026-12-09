@@ -87,3 +87,4 @@ As written, "save the token and never ask again" means **any** file with **any**
 - ~~**Build the activation server**~~ (activate, deactivate, signed tokens, a way to issue keys when someone buys). Done: live at `https://store.anymeansaudio.com`, one machine per key.
 - **Privacy.** Add a line to the README and the activation panel saying what is sent: the key, an anonymous hashed machine ID and the product ID.
 - **JUCE licence for selling.** Under JUCE 8's Starter licence there is a revenue cap. Above it, a paid JUCE licence is needed. Check the current terms on juce.com before launch.
+- ~~**VST3 licence from Steinberg.**~~ Nothing to sign. From VST3 SDK 3.8.0 the SDK is under the MIT License and Steinberg has withdrawn its proprietary licence (and the GPLv3 option). Crème is built with JUCE 8.0.18, whose bundled SDK is 3.8.0; JUCE must stay at 8.0.11 or later, the first with SDK 3.8.0. The MIT notice is in THIRD_PARTY_NOTICES.md, which every download carries.

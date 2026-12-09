@@ -31,14 +31,34 @@ option(CREME_REQUIRE_ACTIVATION "Lock the plug-in until this computer is activat
 
 # ---------------------------------------------------------------------------
 # JUCE (pinned). Point FETCHCONTENT_SOURCE_DIR_JUCE at a local checkout to
-# skip the download.
+# skip the download. Keep it at 8.0.11 or later: from there JUCE bundles the
+# VST3 SDK 3.8.0, which is MIT-licensed (see THIRD_PARTY_NOTICES.md); earlier
+# JUCE bundles VST3 SDK 3.7.x, under Steinberg's withdrawn proprietary licence
+# or the GPLv3.
 # ---------------------------------------------------------------------------
 include(FetchContent)
 FetchContent_Declare(JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG        8.0.9
+    GIT_TAG        8.0.18-security
     GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(JUCE)
+
+# The pin above is not enough on its own: FETCHCONTENT_SOURCE_DIR_JUCE can point a build at any JUCE
+# checkout. Refuse one whose VST3 SDK is older than 3.8.0 (not MIT-licensed).
+file(GLOB CREME_VST3_TYPES_H "${juce_SOURCE_DIR}/modules/*/format_types/VST3_SDK/pluginterfaces/vst/vsttypes.h")
+set(CREME_VST3_SDK_VERSION "")
+if(CREME_VST3_TYPES_H)
+    list(GET CREME_VST3_TYPES_H 0 CREME_VST3_TYPES_H)
+    file(STRINGS "${CREME_VST3_TYPES_H}" CREME_VST3_VERSION_LINE REGEX "define[ \t]+kVstVersionString")
+    if(CREME_VST3_VERSION_LINE MATCHES "VST ([0-9]+\\.[0-9]+(\\.[0-9]+)?)")
+        set(CREME_VST3_SDK_VERSION "${CMAKE_MATCH_1}")
+    endif()
+endif()
+if(NOT CREME_VST3_SDK_VERSION OR CREME_VST3_SDK_VERSION VERSION_LESS 3.8.0)
+    message(FATAL_ERROR "The JUCE in ${juce_SOURCE_DIR} bundles VST3 SDK '${CREME_VST3_SDK_VERSION}'. "
+        "Crème must be built with VST3 SDK 3.8.0 or later (MIT License): use JUCE 8.0.11 or later.")
+endif()
+message(STATUS "VST3 SDK ${CREME_VST3_SDK_VERSION} (from ${juce_SOURCE_DIR})")
 
 # ---------------------------------------------------------------------------
 # Sources

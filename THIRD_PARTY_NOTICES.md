@@ -4,7 +4,7 @@ Crème is © 2026 AnyMeans Audio (see LICENSE). It is built with the third-party
 
 ## JUCE
 
-JUCE 8.0.9, Copyright (c) Raw Material Software Limited. https://juce.com
+JUCE 8.0.18, Copyright (c) Raw Material Software Limited. https://juce.com
 
 Crème uses JUCE under the JUCE licence (the JUCE 8 End User Licence Agreement, https://juce.com/legal/juce-8-licence/), not under the AGPLv3.
 
@@ -12,58 +12,40 @@ The libraries that come with JUCE and are compiled into Crème are listed under 
 
 ## VST3 SDK
 
-The Steinberg VST3 SDK, bundled with JUCE, for the VST3 version of Crème: (c) 2024, Steinberg Media Technologies GmbH, All Rights Reserved. Crème uses it under the Proprietary Steinberg VST3 License (option a below).
+The Steinberg VST3 SDK 3.8.0, bundled with JUCE, for the VST3 version of Crème: Copyright (c) 2025, Steinberg Media Technologies GmbH. Crème uses it under the MIT License (below, as the SDK gives it), the SDK's only licence from version 3.8.0 on: Steinberg no longer offers its earlier proprietary licence or the GPLv3 for it.
 
 VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other countries.
 
 ```text
 //-----------------------------------------------------------------------------
-// LICENSE
-// (c) 2024, Steinberg Media Technologies GmbH, All Rights Reserved
-//-----------------------------------------------------------------------------
-This license applies only to files referencing this license,
-for other files of the Software Development Kit the respective embedded license text
-is applicable. The license can be found at: www.steinberg.net/sdklicenses_vst3
+MIT License
 
-This Software Development Kit is licensed under the terms of the Steinberg VST3 License,
-or alternatively under the terms of the General Public License (GPL) Version 3.
-You may use the Software Development Kit according to either of these licenses as it is
-most appropriate for your project on a case-by-case basis (commercial or not).
+Copyright (c) 2025, Steinberg Media Technologies GmbH
 
-a) Proprietary Steinberg VST3 License
-The Software Development Kit may not be distributed in parts or its entirety
-without prior written agreement by Steinberg Media Technologies GmbH.
-The SDK must not be used to re-engineer or manipulate any technology used
-in any Steinberg or Third-party application or software module,
-unless permitted by law.
-Neither the name of the Steinberg Media Technologies GmbH nor the names of its
-contributors may be used to endorse or promote products derived from this
-software without specific prior written permission.
-Before publishing a software under the proprietary license, you need to obtain a copy
-of the License Agreement signed by Steinberg Media Technologies GmbH.
-The Steinberg VST SDK License Agreement can be found at:
-www.steinberg.net/en/company/developers.html
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-THE SDK IS PROVIDED BY STEINBERG MEDIA TECHNOLOGIES GMBH "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
-IN NO EVENT SHALL STEINBERG MEDIA TECHNOLOGIES GMBH BE LIABLE FOR ANY DIRECT,
-INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
-OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
-OF THE POSSIBILITY OF SUCH DAMAGE.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-b) General Public License (GPL) Version 3
-Details of these licenses can be found at: www.gnu.org/licenses/gpl-3.0.html
-Please refer to the Steinberg VST usage guidelines for the use of VST, VST logo and VST
-compatible logos:
-https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/Usage+guidelines.html
-//----------------------------------------------------------------------------------
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+//---------------------------------------------------------------------------------
 ```
 
 The PreSonus plug-in extensions (`pslextensions`), bundled with JUCE and used by its VST3 code, were written and placed in the public domain by PreSonus Software Ltd.
+
+The VST3 SDK's module information reader, which JUCE's VST3 code compiles into the VST3 version of Crème, uses json.h (https://github.com/sheredom/json.h), released into the public domain by its author (the Unlicense).
 
 ## AudioUnitSDK
 
@@ -479,7 +461,7 @@ PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
 ### SheenBidi
 
-Copyright (C) 2014-2022 Muhammad Tayyab Akram. Licensed under the Apache License, Version 2.0 (the full text is at the end of this file).
+SheenBidi 2.9.0: Copyright (C) 2014-2025 Muhammad Tayyab Akram. Licensed under the Apache License, Version 2.0 (the full text is at the end of this file).
 
 ### FLAC and Ogg Vorbis
 
