@@ -1,0 +1,429 @@
+// The update notice in the real editor and processor, with the store replaced by a fake fetcher:
+// shown in every open window, Download and dismiss, hidden under the how-to and the licence panels,
+// clear of every control at every window size, reachable by keyboard and screen reader, and the
+// settings menu's "Check for updates".
+
+#include "UpdateSupport.h"
+
+#include "PluginProcessor.h"
+#include "ui/ActivationPanel.h"
+#include "ui/Editor.h"
+#include "ui/UpdateNotice.h"
+
+using namespace updatetest;
+
+namespace
+{
+    juce::Component* find (juce::Component& root, const juce::String& id)
+    {
+        if (root.getComponentID() == id)
+            return &root;
+
+        for (auto* child : root.getChildren())
+            if (auto* found = find (*child, id))
+                return found;
+
+        return nullptr;
+    }
+
+    /** A plug-in instance with its window open, using the given update check (and activation). */
+    struct Window
+    {
+        explicit Window (std::shared_ptr<UpdateChecker> checker,
+                         std::shared_ptr<creme::licensing::Activation> activation = nullptr)
+            : processor (std::move (activation), std::move (checker)),
+              editor (dynamic_cast<creme::Editor*> (processor.createEditorIfNeeded()))
+        {
+            CHECK (editor != nullptr);
+        }
+
+        ~Window()   { editor.reset(); }
+
+        juce::Component* get (const juce::String& id) const     { return editor != nullptr ? find (*editor, id) : nullptr; }
+        juce::Component* content() const                       { return editor->getChildComponent (0); }
+
+        creme::ui::UpdateNotice* notice() const
+        {
+            return dynamic_cast<creme::ui::UpdateNotice*> (get (creme::Editor::updateNoticeId));
+        }
+
+        bool noticeShowing() const          { return notice() != nullptr && notice()->isVisible(); }
+        juce::Button* download() const      { return dynamic_cast<juce::Button*> (get (creme::ui::UpdateNotice::downloadButtonId)); }
+        juce::Button* dismiss() const       { return dynamic_cast<juce::Button*> (get (creme::ui::UpdateNotice::dismissButtonId)); }
+
+        void click (juce::Button* button)
+        {
+            CHECK (button != nullptr);
+
+            if (button != nullptr)
+                button->triggerClick();
+
+            pump (20);
+        }
+
+        /** The settings menu's "Check for updates": whether it is there, and ticked. */
+        std::pair<bool, bool> checkForUpdatesItem()
+        {
+            const auto menu = editor->createSettingsMenu();
+
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().itemID == creme::Editor::checkForUpdatesMenuItemId)
+                    return { true, it.getItem().isTicked };
+
+            return { false, false };
+        }
+
+        creme::Processor processor;
+        std::unique_ptr<creme::Editor> editor;
+    };
+
+    /** The window's controls, everything a user can press or turn (in the content's coordinates). */
+    std::vector<juce::Component*> controlsOf (Window& w)
+    {
+        std::vector<juce::Component*> found;
+
+        for (const auto* id : { "creme", "mix", "output", "range", "balance", "smooth", "smooth-activity",
+                                "delta", "active", "help", "settings" })
+            if (auto* c = w.get (id))
+                found.push_back (c);
+
+        return found;
+    }
+
+    juce::Rectangle<int> inContent (Window& w, juce::Component& c)
+    {
+        return w.content()->getLocalArea (&c, c.getLocalBounds());
+    }
+}
+
+//==============================================================================
+CREME_TEST (updateNoticeShowsInEveryWindowAndDismissesInAll)
+{
+    World world;
+    world.fetcher->hold();
+    world.fetcher->push (storeReply ("2.0.0"));
+    const auto checker = world.makeChecker();
+
+    Window a (checker), b (checker), c (checker);
+
+    CHECK (a.notice() != nullptr);
+    CHECK (! a.noticeShowing() && ! b.noticeShowing());     // nothing to tell yet
+
+    CHECK (pumpUntil ([&] { return world.fetcher->waiting.load(); }));
+    CHECK (world.fetcher->numRequests() == 1);              // three windows, one request
+    world.fetcher->release();
+
+    CHECK (pumpUntil ([&] { return a.noticeShowing() && b.noticeShowing() && c.noticeShowing(); }));
+    CHECK (a.notice()->getText() == juce::String::fromUTF8 ("Cr\xc3\xa8me 2.0.0 is available"));
+    CHECK (a.notice()->getShownText() == a.notice()->getText());
+    CHECK (a.download() != nullptr && a.download()->isVisible());
+
+    // A window opened later shows it at once, without asking.
+    {
+        Window d (checker);
+        CHECK (d.noticeShowing());
+        settle();
+        CHECK (world.fetcher->numRequests() == 1);
+    }
+
+    // Download opens this platform's link in the browser, and leaves the notice where it is.
+    a.click (a.download());
+    CHECK (world.opened->size() == 1 && world.opened->front() == "https://downloads.anymeansaudio.com/Creme-2.0.0-Windows.exe");
+    CHECK (a.noticeShowing());
+
+    // Dismissed in one window: gone from all of them.
+    b.click (b.dismiss());
+    CHECK (! a.noticeShowing() && ! b.noticeShowing() && ! c.noticeShowing());
+    CHECK (world.stored ("updateDismissed") == "2.0.0");
+
+    // And from a window opened afterwards, in this process or another.
+    Window e (world.makeChecker());
+    settle();
+    CHECK (! e.noticeShowing());
+}
+
+CREME_TEST (updateNoticeTextAndDownloadFollowTheReply)
+{
+    // The store's own message, and no safe link: no Download button.
+    World world;
+    world.fetcher->push (storeReply ("2.1.0", "http://downloads.anymeansaudio.com/x.exe", "", "ftp://anymeansaudio.com/",
+                                     juce::String::fromUTF8 ("Cr\xc3\xa8me 2.1 is out \xe2\x80\x94 new zones")));
+    const auto checker = world.makeChecker();
+    Window w (checker);
+
+    CHECK (pumpUntil ([&] { return w.noticeShowing(); }));
+    CHECK (w.notice()->getText() == juce::String::fromUTF8 ("Cr\xc3\xa8me 2.1 is out \xe2\x80\x94 new zones"));
+    CHECK (w.download() != nullptr && ! w.download()->isVisible());
+    CHECK (w.dismiss()->isVisible());
+    CHECK (! checker->openLink());
+    CHECK (world.opened->empty());
+
+    // A long one is cut short to fit, the whole of it in the tooltip and the title.
+    World longWorld;
+    const auto longText = juce::String::repeatedString ("A very long announcement from the store ", 4).trim();
+    longWorld.fetcher->push (storeReply ("12.345.6789", "https://downloads.anymeansaudio.com/x.exe", "", "", longText,
+                                         juce::String::repeatedString ("Product", 6)));
+    Window l (longWorld.makeChecker());
+
+    CHECK (pumpUntil ([&] { return l.noticeShowing(); }));
+    auto* n = l.notice();
+    CHECK (n->getShownText() != n->getText());
+    CHECK (n->getShownText().endsWith (juce::String::fromUTF8 ("\xe2\x80\xa6")));
+    CHECK (n->getTooltip() == n->getText());
+    CHECK (n->getTitle() == n->getText());
+    CHECK (n->getWidth() <= 340);
+
+    // Without a message, a long name gives way: the version is always seen.
+    World longName;
+    longName.fetcher->push (storeReply ("12.345.6789", "https://downloads.anymeansaudio.com/x.exe", "", "", "null",
+                                        juce::String::fromUTF8 ("Cr\xc3\xa8me Professional Mastering Edition")));
+    Window ln (longName.makeChecker());
+
+    CHECK (pumpUntil ([&] { return ln.noticeShowing(); }));
+    auto* named = ln.notice();
+    CHECK (named->getText() == juce::String::fromUTF8 ("Cr\xc3\xa8me Professional Mastering Edition 12.345.6789 is available"));
+    CHECK (named->getShownText() != named->getText());
+    CHECK (named->getShownText().startsWith (juce::String::fromUTF8 ("Cr\xc3\xa8me P")));
+    CHECK (named->getShownText().endsWith (juce::String::fromUTF8 ("\xe2\x80\xa6 12.345.6789 is available")));
+    CHECK (named->getTooltip() == named->getText());
+
+    // At 75 % the window is smaller, the notice's layout is the same: the same text is shown.
+    ln.editor->setSize (juce::roundToInt (creme::Editor::baseWidth * 0.75f), juce::roundToInt (creme::Editor::baseHeight * 0.75f));
+    pump (10);
+    CHECK (named->getShownText().endsWith ("12.345.6789 is available"));
+}
+
+CREME_TEST (updateNoticeHidesUnderTheHowToAndTheLicencePanels)
+{
+    World world;
+    world.fetcher->push (storeReply ("2.0.0"));
+    const auto checker = world.makeChecker();
+    Window w (checker);
+    CHECK (pumpUntil ([&] { return w.noticeShowing(); }));
+
+    // The how-to covers it, and closing the how-to brings it back.
+    auto* help = dynamic_cast<juce::Button*> (w.get ("help"));
+    w.click (help);
+    CHECK (w.get ("help-panel")->isVisible());
+    CHECK (! w.noticeShowing());
+    w.click (help);
+    CHECK (w.noticeShowing());
+
+    // Locked (waiting for a licence key): under the key panel. Activated: the confirmation that
+    // deactivates covers it too.
+    ScratchFolder scratch;
+    const auto transport = std::make_shared<activationtest::FakeTransport>();
+    const auto activation = std::make_shared<creme::licensing::Activation> (activationtest::testOptions (transport, scratch.file()));
+
+    {
+        Window locked (checker, activation);
+        CHECK (locked.get (creme::Editor::activationPanelId)->isVisible());
+        CHECK (checker->getNotice().has_value());
+        CHECK (! locked.noticeShowing());
+    }
+
+    const auto key = activationtest::makeKey (3);
+    activationtest::ActivationStore (scratch.file()).save (activationtest::makeStoredLicence (key, activationtest::testMachineId()));
+    activation->refresh();
+    CHECK (activation->isActivated());
+
+    Window activated (checker, activation);
+    CHECK (activated.noticeShowing());
+    activated.editor->chooseSettingsMenuItem (creme::Editor::deactivateMenuItemId);
+    CHECK (activated.get (creme::Editor::deactivatePanelId)->isVisible());
+    CHECK (! activated.noticeShowing());
+    activated.click (dynamic_cast<juce::Button*> (activated.get (creme::ui::DeactivatePanel::cancelButtonId)));
+    CHECK (activated.noticeShowing());
+}
+
+CREME_TEST (updateNoticeCoversNoControlAtAnySize)
+{
+    for (const auto& [message, link] : { std::pair (juce::String ("null"), juce::String ("https://d.example.com/w.exe")),
+                                         std::pair (juce::String::repeatedString ("Long text ", 30), juce::String ("https://d.example.com/w.exe")),
+                                         std::pair (juce::String ("Short"), juce::String()) })
+    {
+        World world;
+        world.fetcher->push (storeReply ("2.0.0", link, "", "", message));
+        Window w (world.makeChecker());
+        CHECK (pumpUntil ([&] { return w.noticeShowing(); }));
+
+        for (const auto scale : { 0.75f, 1.0f, 1.25f, 1.5f })
+        {
+            w.editor->setSize (juce::roundToInt (creme::Editor::baseWidth * scale), juce::roundToInt (creme::Editor::baseHeight * scale));
+            pump (10);
+
+            auto* notice = w.notice();
+            const auto area = inContent (w, *notice);
+
+            // Inside the window, with a margin, and in the free strip at its foot.
+            CHECK (w.content()->getLocalBounds().reduced (6).contains (area));
+            CHECK (area.getY() >= 620);
+
+            for (auto* control : controlsOf (w))
+                CHECK_MSG (! area.intersects (inContent (w, *control)),
+                           "the notice covers " << control->getComponentID() << " at " << scale);
+
+            // And the small knobs' values, which are their children.
+            for (const auto* id : { "mix", "output" })
+                for (auto* child : w.get (id)->getChildren())
+                    if (child->isVisible())
+                        CHECK_MSG (! area.intersects (inContent (w, *child)), "covers the value of " << id);
+
+            // Clear of the window's resize corner (in the window's coordinates).
+            for (auto* child : w.editor->getChildren())
+                if (dynamic_cast<juce::ResizableCornerComponent*> (child) != nullptr)
+                    CHECK_MSG (! w.editor->getLocalArea (notice, notice->getLocalBounds()).intersects (child->getBounds()),
+                               "the resize corner at " << scale);
+
+            // A click lands on the buttons themselves: nothing lies over them. (As in a host, the
+            // window is visible; here it is not on the screen.)
+            w.editor->setVisible (true);
+
+            for (auto* button : { static_cast<juce::Component*> (w.download()), static_cast<juce::Component*> (w.dismiss()) })
+            {
+                if (! button->isVisible())
+                    continue;
+
+                const auto centre = w.editor->getLocalPoint (button, button->getLocalBounds().getCentre());
+                auto* hit = w.editor->getComponentAt (centre);
+                CHECK_MSG (hit == button, button->getComponentID() << " is not what is clicked at " << scale << ": "
+                                          << (hit != nullptr ? typeid (*hit).name() + juce::String (" ") + hit->getComponentID() : juce::String ("nothing"))
+                                          << " at " << centre.toString());
+            }
+        }
+    }
+}
+
+CREME_TEST (updateNoticeIsReachableByKeyboardAndScreenReader)
+{
+    World world;
+    world.fetcher->push (storeReply ("2.0.0"));
+    const auto checker = world.makeChecker();
+    Window w (checker);
+    CHECK (pumpUntil ([&] { return w.noticeShowing(); }));
+
+    auto* notice = w.notice();
+    auto* download = w.download();
+    auto* dismiss = w.dismiss();
+
+    // In the Tab order of the window, after the controls.
+    const auto traverser = w.content()->createKeyboardFocusTraverser();
+    const auto order = traverser->getAllComponents (w.content());
+    const auto at = [&order] (juce::Component* c) { return std::find (order.begin(), order.end(), c) - order.begin(); };
+
+    CHECK (std::find (order.begin(), order.end(), download) != order.end());
+    CHECK (std::find (order.begin(), order.end(), dismiss) != order.end());
+    CHECK (at (download) < at (dismiss));
+    CHECK (at (w.get ("output")) < at (download));
+    CHECK (download->getWantsKeyboardFocus() && dismiss->getWantsKeyboardFocus());
+
+    // A screen reader is given the text, and two buttons with names. (The window is not on screen
+    // here, so the handlers are made as the screen reader would have them made.)
+    const auto handlerFor = [] (juce::Component& c) { return c.createAccessibilityHandler(); };
+    const auto noticeHandler = handlerFor (*notice);
+    const auto downloadHandler = handlerFor (*download);
+    const auto dismissHandler = handlerFor (*dismiss);
+
+    CHECK (noticeHandler->getRole() == juce::AccessibilityRole::group);
+    CHECK (noticeHandler->getTitle() == juce::String::fromUTF8 ("Cr\xc3\xa8me 2.0.0 is available"));
+    CHECK (downloadHandler->getRole() == juce::AccessibilityRole::button);
+    CHECK (dismissHandler->getRole() == juce::AccessibilityRole::button);
+    CHECK (downloadHandler->getTitle() == "Download");
+    CHECK (dismissHandler->getTitle() == "Dismiss");
+    CHECK (downloadHandler->getHelp().isNotEmpty() && dismissHandler->getHelp().isNotEmpty());
+
+    // Pressing them as a screen reader (or Return on the focused button) does: Download, then Dismiss.
+    CHECK (downloadHandler->getActions().contains (juce::AccessibilityActionType::press));
+    downloadHandler->getActions().invoke (juce::AccessibilityActionType::press);
+    pump (20);
+    CHECK (world.opened->size() == 1);
+    CHECK (w.noticeShowing());
+
+    CHECK (static_cast<juce::Component*> (download)->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+    pump (20);
+    CHECK (world.opened->size() == 2);
+
+    dismissHandler->getActions().invoke (juce::AccessibilityActionType::press);
+    pump (20);
+    CHECK (! w.noticeShowing());
+
+    // Hidden, it is out of the Tab order.
+    const auto after = traverser->getAllComponents (w.content());
+    CHECK (std::find (after.begin(), after.end(), download) == after.end());
+}
+
+CREME_TEST (updateSettingsMenuTurnsTheCheckOffAndOn)
+{
+    World world;
+    world.fetcher->push (storeReply ("2.0.0"));
+    const auto checker = world.makeChecker();
+    Window a (checker), b (checker);
+    CHECK (pumpUntil ([&] { return a.noticeShowing() && b.noticeShowing(); }));
+
+    CHECK (a.checkForUpdatesItem() == std::pair (true, true));
+
+    a.editor->chooseSettingsMenuItem (creme::Editor::checkForUpdatesMenuItemId);
+    CHECK (! checker->isEnabled());
+    CHECK (a.checkForUpdatesItem() == std::pair (true, false));
+    CHECK (b.checkForUpdatesItem() == std::pair (true, false));
+    CHECK (! a.noticeShowing() && ! b.noticeShowing());
+    CHECK (world.stored ("checkForUpdates") == "0");
+
+    // Off, nothing is sent, whatever the day.
+    world.advance (2 * dayMs);
+    world.fetcher->push (storeReply ("3.0.0"));
+    Window c (world.makeChecker());
+    CHECK (c.checkForUpdatesItem() == std::pair (true, false));
+    settle();
+    CHECK (world.fetcher->numRequests() == 1);
+
+    // On again: the notice it knew of comes back, and a check that is due goes out.
+    b.editor->chooseSettingsMenuItem (creme::Editor::checkForUpdatesMenuItemId);
+    CHECK (checker->isEnabled());
+    CHECK (a.noticeShowing() && b.noticeShowing());
+    CHECK (pumpUntil ([&] { return world.fetcher->numRequests() == 2 && ! checker->isChecking(); }));
+    CHECK (pumpUntil ([&] { return a.notice()->getText().contains ("3.0.0"); }));
+
+    // A window without an update check (the tests', the snapshot tool's) has neither the item nor a notice.
+    Window none (nullptr);
+    CHECK (none.checkForUpdatesItem().first == false);
+    CHECK (none.notice() == nullptr);
+}
+
+CREME_TEST (updateClosingWindowsAndUnloadingMidRequestIsSafe)
+{
+    World world;
+    world.fetcher->hold();
+    world.fetcher->push (storeReply ("2.0.0"));
+    auto checker = world.makeChecker();
+
+    // Windows closed while the request is out: the reply is kept for the next one.
+    {
+        Window a (checker), b (checker);
+        CHECK (pumpUntil ([&] { return world.fetcher->waiting.load(); }));
+    }
+
+    world.fetcher->release();
+    CHECK (pumpUntil ([&] { return ! checker->isChecking(); }));
+
+    {
+        Window again (checker);
+        CHECK (again.noticeShowing());
+    }
+
+    // The plug-in unloaded while a request is out (window still open as the instance goes): the
+    // request is stopped, the thread joined, nothing is left to call back.
+    World unload;
+    unload.fetcher->hold();
+    auto shared = unload.makeChecker();
+
+    {
+        auto instance = std::make_unique<Window> (shared);
+        CHECK (pumpUntil ([&] { return unload.fetcher->waiting.load(); }));
+        shared.reset();             // only the instance holds it now
+        instance.reset();           // window, then processor, then the check
+    }
+
+    CHECK (unload.fetcher->cancels.load() == 1);
+    pump (50);
+}

@@ -3,6 +3,7 @@
 #include "Metering.h"
 #include "dsp/CremeEngine.h"
 #include "licensing/Activation.h"
+#include "update/UpdateChecker.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -24,8 +25,13 @@ public:
         (nullptr) it is never locked. The plug-in itself is made with the process's own activation
         when it is built with CREME_REQUIRE_ACTIVATION (see createPluginFilter); the tests give it one
         of their own.
+
+        With an update check, its editor asks the store, at most once a day, whether a newer version
+        is out, and shows a notice if so. The plug-in itself is made with the process's own (see
+        createPluginFilter); without one (the tests, the snapshot tool) nothing is ever asked.
     */
-    explicit Processor (std::shared_ptr<licensing::Activation>);
+    explicit Processor (std::shared_ptr<licensing::Activation>,
+                        std::shared_ptr<update::UpdateChecker> updateChecker = nullptr);
 
     ~Processor() override;
 
@@ -64,6 +70,9 @@ public:
     /** The activation this plug-in waits for, or nullptr if it needs none. */
     const std::shared_ptr<licensing::Activation>& getActivation() const noexcept { return activation; }
 
+    /** The update check its editors use, or nullptr if there is none. */
+    const std::shared_ptr<update::UpdateChecker>& getUpdateChecker() const noexcept { return updateChecker; }
+
     /** True while the plug-in waits to be activated. Any thread, lock-free. */
     bool isLocked() const noexcept { return activation != nullptr && ! activation->isActivated(); }
 
@@ -76,6 +85,7 @@ private:
     void render (juce::AudioBuffer<float>&, bool forceBypass) noexcept;
 
     const std::shared_ptr<licensing::Activation> activation;   // before the state: there for as long as anything else
+    const std::shared_ptr<update::UpdateChecker> updateChecker;
     juce::AudioProcessorValueTreeState state;
 
     std::atomic<float>* cremeValue    = nullptr;

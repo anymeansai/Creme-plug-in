@@ -8,6 +8,7 @@
 namespace creme
 {
 namespace licensing { class Activation; }
+namespace update { class UpdateChecker; }
 
 /** The look. There is one: Ember, the look every AnyMeans plug-in shares (a black chassis,
     LED rings, light as the only colour). The enum is kept so that a look can be added.
@@ -28,6 +29,9 @@ inline constexpr ThemeId defaultTheme = ThemeId::ember;
     computer is not activated, and offers "Deactivate this computer…" in the settings menu once it
     is. Without one (a build that needs no activation) there is neither.
 
+    Given an update check, the window shows a small notice at its foot when a newer version is out,
+    and offers "Check for updates" (a tick) in the settings menu. Without one there is neither.
+
     The interface is designed at baseWidth x baseHeight and scaled as a whole, so the
     window keeps that aspect ratio at every size. The look and the window size are
     global user preferences shared by every open Creme window, not session state.
@@ -36,7 +40,8 @@ class Editor final : public juce::AudioProcessorEditor
 {
 public:
     Editor (juce::AudioProcessor&, juce::AudioProcessorValueTreeState&,
-            std::shared_ptr<licensing::Activation> activation = nullptr);
+            std::shared_ptr<licensing::Activation> activation = nullptr,
+            std::shared_ptr<update::UpdateChecker> updateChecker = nullptr);
     ~Editor() override;
 
     /** The size of the window at 100 %, in logical pixels. */
@@ -58,12 +63,14 @@ public:
     void parentHierarchyChanged() override;
     void visibilityChanged() override;
 
-    /** Component IDs of the activation's panels and the settings menu's item, for the snapshot tool
-        and the tests.
+    /** Component IDs of the activation's panels and the update notice, and the settings menu's items,
+        for the snapshot tool and the tests.
     */
     static constexpr const char* activationPanelId = "activation-panel";
     static constexpr const char* deactivatePanelId = "deactivate-panel";
+    static constexpr const char* updateNoticeId = "update-notice";
     static constexpr int deactivateMenuItemId = 400;
+    static constexpr int checkForUpdatesMenuItemId = 500;
 
 private:
     struct Impl;

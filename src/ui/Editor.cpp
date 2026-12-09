@@ -12,12 +12,15 @@
 #include "RangeSlider.h"
 #include "SmoothActivity.h"
 #include "Switch.h"
+#include "UpdateNotice.h"
 #include "licensing/Activation.h"
+#include "update/UpdateChecker.h"
 
 #include <cmath>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
+#include <optional>
 
 namespace creme
 {
@@ -37,6 +40,8 @@ namespace
         constexpr int settingsButtonSize = 28;      // the help and Delta buttons are the same size
         constexpr int deltaGap = 8;                 // between the Delta button and the "Active" label
         constexpr int menuDrop = 14;                // from the settings button down to the menu's panel
+        constexpr int noticeTop = 628;              // the update notice: at the foot, under the small knobs' values
+        constexpr int noticeMaxWidth = 340;         // centred, clear of the window's resize corner at every size
     }
 
     constexpr float bypassedAlpha = 0.65f;
@@ -46,6 +51,7 @@ namespace
     constexpr int scaleMenuIdBase = 200;
     constexpr int aboutMenuId = 300;
     constexpr int deactivateMenuId = Editor::deactivateMenuItemId;
+    constexpr int checkForUpdatesMenuId = Editor::checkForUpdatesMenuItemId;
 
     //==============================================================================
     /** Whole per cent, except that below 10 % the tenths the parameters step in are shown
@@ -271,7 +277,7 @@ namespace
     {
     public:
         Content (ui::Skin& skinToUse, juce::AudioProcessorValueTreeState& state, MeterSource* meterSource,
-                 const std::shared_ptr<licensing::Activation>& activation)
+                 const std::shared_ptr<licensing::Activation>& activation, bool withUpdateNotice)
             : deltaButton (skinToUse, state),
               activeSwitch (skinToUse, state),
               helpButton (skinToUse),
@@ -290,6 +296,16 @@ namespace
             helpPanel.setComponentID ("help-panel");
 
             addAndMakeVisible (controls);
+
+            // With an update check: the notice, under the controls' values, shown while there is
+            // something to tell and nothing covers the controls.
+            if (withUpdateNotice)
+            {
+                updateNotice = std::make_unique<ui::UpdateNotice> (skinToUse);
+                updateNotice->setComponentID (Editor::updateNoticeId);
+                addChildComponent (*updateNotice);
+            }
+
             addChildComponent (helpPanel);      // over the controls, while it is open
             addAndMakeVisible (deltaButton);
             addAndMakeVisible (activeSwitch);
@@ -371,6 +387,8 @@ namespace
                 if (panel != nullptr)
                     panel->setBounds (controls.getBounds());
 
+            layOutUpdateNotice();
+
             const auto buttonSize = layout::settingsButtonSize;
             const auto gearRight = getWidth() - layout::padX + 6;   // the icon is smaller than the button around it
 
@@ -437,7 +455,55 @@ namespace
             if (deactivatePanel != nullptr)
                 deactivatePanel->themeChanged();
 
+            if (updateNotice != nullptr)
+                updateNotice->themeChanged();
+
+            layOutUpdateNotice();
             repaint();
+        }
+
+        //==============================================================================
+        /** Shows the update notice for this release, or takes it away (nullopt). */
+        void setUpdateNotice (const std::optional<update::UpdateChecker::Notice>& notice)
+        {
+            if (updateNotice == nullptr)
+                return;
+
+            noticeWanted = notice.has_value();
+
+            if (notice.has_value())
+                updateNotice->setNotice (notice->product, notice->version, notice->message, notice->link.isNotEmpty());
+
+            layOutUpdateNotice();
+            updateNoticeVisibility();
+        }
+
+        /** As wide as it needs to be, up to a limit, and centred, between the small knobs' values
+            and the foot of the window, where there is nothing else.
+        */
+        void layOutUpdateNotice()
+        {
+            if (updateNotice == nullptr)
+                return;
+
+            const auto width = juce::jmin (updateNotice->getIdealWidth(), layout::noticeMaxWidth);
+            updateNotice->setBounds ((getWidth() - width) / 2, layout::noticeTop, width, ui::UpdateNotice::preferredHeight);
+        }
+
+        /** The notice goes under whatever covers the controls (the how-to, the key panel, the
+            deactivation's confirmation), out of reach of the keyboard and a screen reader as well.
+        */
+        void updateNoticeVisibility()
+        {
+            if (updateNotice == nullptr)
+                return;
+
+            const auto show = noticeWanted && ! (isHelpOpen() || isLocked() || isDeactivateOpen());
+
+            if (! show && updateNotice->hasKeyboardFocus (true))
+                settingsButton.grabKeyboardFocus();
+
+            updateNotice->setVisible (show);
         }
 
         //==============================================================================
@@ -528,6 +594,7 @@ namespace
         void updateControlsEnablement()
         {
             controls.setEnabled (! (isHelpOpen() || isLocked() || isDeactivateOpen()));
+            updateNoticeVisibility();
         }
 
         /** Keys come up to here from whichever control has the focus, if it had no use for them. */
@@ -565,9 +632,12 @@ namespace
         ui::HelpPanel helpPanel;        // the how-to: covers the controls while it is open
         std::unique_ptr<ui::ActivationPanel> activationPanel;     // with an activation only
         std::unique_ptr<ui::DeactivatePanel> deactivatePanel;
+        std::unique_ptr<ui::UpdateNotice> updateNotice;           // with an update check only
         juce::Component menuLayer;      // the settings menu is shown in here, above everything else
 
     private:
+        bool noticeWanted = false;      // there is an update to tell of
+
         ui::Skin& skin;
         std::unique_ptr<Tooltips> tooltipWindow;                // declared last, so gone first
 
@@ -578,14 +648,17 @@ namespace
 //==============================================================================
 struct Editor::Impl final : private ui::Preferences::Listener,
                             private licensing::Activation::Listener,
+                            private update::UpdateChecker::Listener,
                             private juce::MouseListener
 {
-    Impl (Editor& owner, juce::AudioProcessorValueTreeState& state, std::shared_ptr<licensing::Activation> activationToUse)
+    Impl (Editor& owner, juce::AudioProcessorValueTreeState& state, std::shared_ptr<licensing::Activation> activationToUse,
+          std::shared_ptr<update::UpdateChecker> updateCheckerToUse)
         : editor (owner),
           activation (std::move (activationToUse)),
+          updateChecker (std::move (updateCheckerToUse)),
           lookAndFeel (std::make_shared<ui::CremeLookAndFeel>()),
           content (lookAndFeel->getSkin(), state, dynamic_cast<MeterSource*> (&owner.processor),   // there may be no meter
-                   activation)
+                   activation, updateChecker != nullptr)
     {
         theme = preferences->getTheme();
         lookAndFeel->setTheme (theme);
@@ -613,6 +686,17 @@ struct Editor::Impl final : private ui::Preferences::Listener,
             activation->addListener (this);
             content.setLocked (! activation->isActivated());
         }
+
+        if (updateChecker != nullptr)
+        {
+            content.updateNotice->onDownload = [this] { updateChecker->openLink(); };
+            content.updateNotice->onDismiss = [this] { updateChecker->dismiss(); };
+
+            // Reads the settings again (another window or process may have checked, or dismissed
+            // the notice), and asks the store a little later if a check is due.
+            updateChecker->addEditor (this);
+            content.setUpdateNotice (updateChecker->getNotice());
+        }
     }
 
     ~Impl() override
@@ -621,6 +705,9 @@ struct Editor::Impl final : private ui::Preferences::Listener,
 
         if (activation != nullptr)
             activation->removeListener (this);
+
+        if (updateChecker != nullptr)
+            updateChecker->removeEditor (this);
 
         if (resizeCorner != nullptr)
             resizeCorner->removeMouseListener (this);
@@ -724,6 +811,13 @@ struct Editor::Impl final : private ui::Preferences::Listener,
                           ! activation->isBusy(), false);
         }
 
+        if (updateChecker != nullptr)
+        {
+            menu.addSeparator();
+            menu.addSectionHeader ("UPDATES");
+            menu.addItem (checkForUpdatesMenuId, "Check for updates", true, updateChecker->isEnabled());
+        }
+
         menu.addSeparator();
         menu.addItem (aboutMenuId, juce::String::fromUTF8 ("Cr\xc3\xa8me ") + CREME_VERSION_STRING, false, false);
 
@@ -761,12 +855,21 @@ struct Editor::Impl final : private ui::Preferences::Listener,
         {
             content.setDeactivateOpen (true);
         }
+        else if (result == checkForUpdatesMenuId && updateChecker != nullptr)
+        {
+            updateChecker->setEnabled (! updateChecker->isEnabled());
+        }
     }
 
     //==============================================================================
     void activationChanged (bool isActivated) override
     {
         content.setLocked (! isActivated);
+    }
+
+    void updateNoticeChanged() override
+    {
+        content.setUpdateNotice (updateChecker->getNotice());
     }
 
     /** The key field takes the keyboard when the window comes up locked. */
@@ -798,6 +901,7 @@ struct Editor::Impl final : private ui::Preferences::Listener,
     Editor& editor;
     juce::SharedResourcePointer<ui::Preferences> preferences;
     std::shared_ptr<licensing::Activation> activation;          // nullptr when none is needed
+    std::shared_ptr<update::UpdateChecker> updateChecker;       // nullptr: no update check
     std::shared_ptr<ui::CremeLookAndFeel> lookAndFeel;
     Content content;
     juce::Component::SafePointer<juce::Component> resizeCorner;
@@ -810,12 +914,13 @@ struct Editor::Impl final : private ui::Preferences::Listener,
 
 //==============================================================================
 Editor::Editor (juce::AudioProcessor& p, juce::AudioProcessorValueTreeState& state,
-                std::shared_ptr<licensing::Activation> activation)
+                std::shared_ptr<licensing::Activation> activation,
+                std::shared_ptr<update::UpdateChecker> updateChecker)
     : AudioProcessorEditor (p)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
-    impl = std::make_unique<Impl> (*this, state, std::move (activation));
+    impl = std::make_unique<Impl> (*this, state, std::move (activation), std::move (updateChecker));
 
     setOpaque (true);
 

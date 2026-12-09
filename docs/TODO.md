@@ -45,7 +45,7 @@ The user received the brief from another AI assistant and asked for it to be che
   - Write the file atomically, with an `InterProcessLock`, because several instances in several hosts can run at once.
   - When one instance activates, every open instance should notice and close its panel.
 - **Offline after activation.**
-  - After activation, never ask again on that machine, and make no network calls.
+  - After activation, never ask again on that machine. The only network call left is the daily update check (`GET /api/version`), which can be turned off in the gear menu.
 - **Deactivate** (in the gear menu, as "Deactivate this computer…", with a confirmation step).
   - `POST {SERVER_BASE_URL}/api/deactivate` with `{"key", "machineId"}`. Add `"activationToken"` so the server can check that this machine really held the seat.
   - Delete the local token **only after the server confirms with 200**. The original brief deleted it regardless. If the request is offline or fails, the seat would stay used on the server while the plug-in forgot it, and the user could not move to a new computer.

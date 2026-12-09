@@ -66,6 +66,26 @@
 //   creme-<look>-deactivate-busy.png       while the store is asked
 //   creme-<look>-deactivate-offline.png    no connection: still activated
 //
+// Then the update notice, as the plug-in shows it when the store says a newer version is out, in
+// windows whose store is a stand-in (nothing is sent, and the update check's settings are kept in a
+// scratch folder, never in the user's):
+//
+//   creme-<look>-update.png                "Crème 2.0.0 is available", DOWNLOAD and the cross
+//   creme-<look>-update-message.png        the store's own message instead
+//   creme-<look>-update-long.png           a long product name and version,
+//   creme-<look>-update-long-message.png   and a long message from the store: cut short
+//   creme-<look>-update-no-link.png        no safe link in the reply: no DOWNLOAD
+//   creme-<look>-update-hover.png          the pointer on DOWNLOAD
+//   creme-<look>-update-focus.png          DOWNLOAD with the keyboard focus, then the cross with it
+//   creme-<look>-update-focus-dismiss.png
+//   creme-<look>-update-smooth.png         Smooth on (the look's second accent)
+//   creme-<look>-update-help.png           the how-to open: the notice is under it
+//   creme-<look>-update-locked.png         the key panel up (a build that needs activation): under it too
+//   creme-<look>-update-menu.png           the settings menu: "Check for updates", ticked
+//   creme-<look>-update-menu-off.png       unticked (and no notice)
+//   creme-<look>-update-<size>.png         at 75, 125 and 150 %, one image pixel per logical pixel,
+//   creme-<look>-update-long-75.png        and the long one at 75 %
+//
 // On Linux run it under a virtual display:  xvfb-run -a CremeSnapshot out
 
 #include "Metering.h"
@@ -77,6 +97,8 @@
 #include "ui/ActivationPanel.h"
 #include "ui/Editor.h"
 #include "ui/RangeSlider.h"
+#include "ui/UpdateNotice.h"
+#include "update/UpdateChecker.h"
 
 #include "monocypher-ed25519.h"
 
@@ -329,6 +351,43 @@ struct StandInSigner
     creme::licensing::PublicKey publicKey {};
     std::uint8_t secretKey[64] {};
 };
+
+//==============================================================================
+/** Stands in for the store's version endpoint: answers with the reply it was given. */
+class StandInVersionServer final : public creme::update::Fetcher
+{
+public:
+    explicit StandInVersionServer (creme::update::Response replyToGive) : reply (std::move (replyToGive)) {}
+
+    creme::update::Response get (const juce::String&, int) override     { return reply; }
+    void cancel() override {}
+
+private:
+    const creme::update::Response reply;
+};
+
+/** The store's reply to GET /api/version, with these fields (null where empty, except the message). */
+creme::update::Response versionReply (const juce::String& latestVersion, const juce::String& message = {},
+                                      const juce::String& product = juce::String::fromUTF8 ("Cr\xc3\xa8me"),
+                                      bool safeLinks = true)
+{
+    auto* body = new juce::DynamicObject();
+    body->setProperty ("ok", true);
+    body->setProperty ("product", product);
+    body->setProperty ("latestVersion", latestVersion);
+    body->setProperty ("downloadUrl", safeLinks ? "https://downloads.anymeansaudio.com/Creme-" + latestVersion + "-Windows.exe"
+                                                : juce::String ("http://downloads.anymeansaudio.com/Creme.exe"));
+    body->setProperty ("downloadUrlMac", safeLinks ? "https://dl.anymeansaudio.com/Creme-" + latestVersion + "-macOS.pkg"
+                                                   : juce::String ("javascript:alert(1)"));
+    body->setProperty ("notesUrl", safeLinks ? juce::var ("https://anymeansaudio.com/creme") : juce::var());
+    body->setProperty ("message", message.isNotEmpty() ? juce::var (message) : juce::var());
+
+    creme::update::Response reply;
+    reply.reached = true;
+    reply.status = 200;
+    reply.body = juce::JSON::toString (juce::var (body), true);
+    return reply;
+}
 
 } // namespace
 
@@ -846,6 +905,226 @@ int main (int argc, char* argv[])
 
             lic::ActivationStore (options.file).clear();
             activation->refresh();
+        }
+
+        scratch.deleteRecursively();
+    }
+
+    //==============================================================================
+    // The update notice, with a stand-in for the store and a scratch folder for the settings.
+    {
+        namespace upd = creme::update;
+
+        const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                 .getNonexistentChildFile ("creme-snapshot-update", "", false);
+        scratch.createDirectory();
+
+        int made = 0;
+
+        // An update check that has just been told of this reply, for a window or two.
+        const auto makeChecker = [&] (const upd::Response& reply)
+        {
+            upd::UpdateChecker::Options o;
+            o.fetcher = std::make_shared<StandInVersionServer> (reply);
+            o.settingsFile = scratch.getChildFile ("Creme-" + juce::String (++made) + ".settings");
+            o.serverBaseUrl = "https://store.invalid";
+            o.productId = creme::licensing::config::productId;
+            o.productName = juce::String::fromUTF8 ("Cr\xc3\xa8me");
+            o.currentVersion = CREME_VERSION_STRING;
+            o.delayMs = 1;
+            o.openLink = [] (const juce::String&) { return true; };     // never the browser from here
+            return std::make_shared<upd::UpdateChecker> (o);
+        };
+
+        const auto saveWindow = [&] (creme::Editor& window, const juce::String& name, float scale)
+        {
+            const auto image = window.createComponentSnapshot (window.getLocalBounds(), true, scale);
+            const auto file = outputDir.getChildFile (name + ".png");
+
+            if (writePng (image, file))
+                std::cout << file.getFullPathName() << std::endl;
+            else
+                ok = false;
+        };
+
+        const auto notice = [] (creme::Editor& window)
+        {
+            return dynamic_cast<creme::ui::UpdateNotice*> (findComponentWithId (window, creme::Editor::updateNoticeId));
+        };
+
+        // A window, once its update check has been told of the release.
+        const auto openWindow = [&] (const std::shared_ptr<upd::UpdateChecker>& checker, int look,
+                                     std::shared_ptr<creme::licensing::Activation> activation = nullptr)
+        {
+            auto window = std::make_unique<creme::Editor> (host, host.state, activation, checker);
+            window->applyTheme (static_cast<creme::ThemeId> (look));
+            setWindowScale (*window, 1.0f);
+            window->addToDesktop (0);
+            window->setVisible (true);
+
+            if (notice (*window) == nullptr || ! pumpUntil ([&] { return ! checker->isChecking() && checker->getNotice().has_value(); }))
+            {
+                std::cerr << "The update check did not come back with the release" << std::endl;
+                ok = false;
+            }
+
+            pump (100);
+            return window;
+        };
+
+        const auto longProduct = juce::String::fromUTF8 ("Cr\xc3\xa8me Professional Mastering Edition");
+        const auto longMessage = juce::String::fromUTF8 ("Cr\xc3\xa8me 12.345.6789 is out, with a new Smooth, "
+                                                         "five more zones, and a much longer list of changes than fits here");
+
+        for (int i = 0; i < creme::numThemes; ++i)
+        {
+            const auto base = juce::String ("creme-") + names[i] + "-update";
+
+            setRepresentativeState (host.state, false);
+
+            const auto plain = makeChecker (versionReply ("2.0.0"));
+
+            {
+                auto window = openWindow (plain, i);
+                saveWindow (*window, base, pixelScale);
+
+                if (! notice (*window)->isVisible())
+                {
+                    std::cerr << "No update notice" << std::endl;
+                    ok = false;
+                }
+
+                if (auto* download = dynamic_cast<juce::Button*> (findComponentWithId (*window, creme::ui::UpdateNotice::downloadButtonId)))
+                {
+                    download->setState (juce::Button::buttonOver);
+                    saveWindow (*window, base + "-hover", pixelScale);
+                    download->setState (juce::Button::buttonNormal);
+                }
+                else
+                {
+                    std::cerr << "No DOWNLOAD button" << std::endl;
+                    ok = false;
+                }
+
+                setRepresentativeState (host.state, false, false, true);
+                pump (100);
+                saveWindow (*window, base + "-smooth", pixelScale);
+                setRepresentativeState (host.state, false);
+                pump (100);
+
+                if (auto* help = dynamic_cast<juce::Button*> (findComponentWithId (*window, "help")))
+                {
+                    help->onClick();
+                    pump (50);
+                    saveWindow (*window, base + "-help", pixelScale);
+                    help->onClick();
+                    pump (50);
+
+                    if (! notice (*window)->isVisible())
+                    {
+                        std::cerr << "The update notice did not come back after the how-to" << std::endl;
+                        ok = false;
+                    }
+                }
+
+                if (auto* settings = dynamic_cast<juce::Button*> (findComponentWithId (*window, "settings")))
+                {
+                    settings->onClick();
+                    pump (50);
+                    saveWindow (*window, base + "-menu", pixelScale);
+                    juce::PopupMenu::dismissAllActiveMenus();
+                    pump (50);
+                }
+
+                for (const auto& [suffix, scale] : { std::pair ("-75", 0.75f), std::pair ("-125", 1.25f), std::pair ("-150", 1.5f) })
+                {
+                    setWindowScale (*window, scale);
+                    pump (50);
+                    saveWindow (*window, base + suffix, 1.0f);
+                }
+
+                // "Check for updates" off: no notice, and the item unticked.
+                setWindowScale (*window, 1.0f);
+                window->chooseSettingsMenuItem (creme::Editor::checkForUpdatesMenuItemId);
+                pump (50);
+
+                if (auto* settings = dynamic_cast<juce::Button*> (findComponentWithId (*window, "settings")))
+                {
+                    settings->onClick();
+                    pump (50);
+                    saveWindow (*window, base + "-menu-off", pixelScale);
+                    juce::PopupMenu::dismissAllActiveMenus();
+                    pump (50);
+                }
+
+                window->chooseSettingsMenuItem (creme::Editor::checkForUpdatesMenuItemId);
+                pump (50);
+            }
+
+            // The keyboard focus on DOWNLOAD, then on the cross (as Tab takes it there), in a window of its own.
+            {
+                auto window = openWindow (plain, i);
+
+                for (const auto& [id, suffix] : { std::pair (creme::ui::UpdateNotice::downloadButtonId, "-focus"),
+                                                  std::pair (creme::ui::UpdateNotice::dismissButtonId, "-focus-dismiss") })
+                {
+                    if (auto* button = findComponentWithId (*window, id))
+                    {
+                        button->grabKeyboardFocus();
+                        pump (50);
+                        saveWindow (*window, base + suffix, pixelScale);
+                    }
+                    else
+                    {
+                        std::cerr << "No " << id << std::endl;
+                        ok = false;
+                    }
+                }
+            }
+
+            {
+                auto window = openWindow (makeChecker (versionReply ("2.0.0", juce::String::fromUTF8 ("New in 2.0: a gentler Smooth"))), i);
+                saveWindow (*window, base + "-message", pixelScale);
+            }
+
+            {
+                auto window = openWindow (makeChecker (versionReply ("12.345.6789", {}, longProduct)), i);
+                saveWindow (*window, base + "-long", pixelScale);
+            }
+
+            {
+                auto window = openWindow (makeChecker (versionReply ("12.345.6789", longMessage, longProduct)), i);
+                saveWindow (*window, base + "-long-message", pixelScale);
+                setWindowScale (*window, 0.75f);
+                pump (50);
+                saveWindow (*window, base + "-long-75", 1.0f);
+            }
+
+            {
+                auto window = openWindow (makeChecker (versionReply ("2.0.0", {}, juce::String::fromUTF8 ("Cr\xc3\xa8me"), false)), i);
+                saveWindow (*window, base + "-no-link", pixelScale);
+            }
+
+            // Locked, waiting for a licence key: the notice is under the key panel.
+            {
+                const auto store = std::make_shared<StandInStore>();
+                creme::licensing::Activation::Options options;
+                options.transport = store;
+                options.file = scratch.getChildFile ("Creme.activation");
+                options.terms.publicKey = StandInSigner().publicKey;
+                options.terms.productId = creme::licensing::config::productId;
+                options.serverBaseUrl = "https://store.invalid";
+                options.machineId = creme::licensing::machineIdFromDeviceId ("snapshot computer");
+
+                auto window = openWindow (plain, i, std::make_shared<creme::licensing::Activation> (options));
+                saveWindow (*window, base + "-locked", pixelScale);
+
+                if (notice (*window)->isVisible())
+                {
+                    std::cerr << "The update notice shows over the key panel" << std::endl;
+                    ok = false;
+                }
+            }
         }
 
         scratch.deleteRecursively();

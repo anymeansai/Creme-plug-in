@@ -23,11 +23,13 @@ Processor::Processor()
 {
 }
 
-Processor::Processor (std::shared_ptr<licensing::Activation> activationToUse)
+Processor::Processor (std::shared_ptr<licensing::Activation> activationToUse,
+                      std::shared_ptr<update::UpdateChecker> updateCheckerToUse)
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       activation (std::move (activationToUse)),
+      updateChecker (std::move (updateCheckerToUse)),
       state (*this, nullptr, stateType, params::createLayout())
 {
     cremeValue    = state.getRawParameterValue (params::id::creme);
@@ -140,7 +142,7 @@ void Processor::setMeteringWanted (bool wanted) noexcept
 
 juce::AudioProcessorEditor* Processor::createEditor()
 {
-    return new Editor (*this, state, activation);
+    return new Editor (*this, state, activation, updateChecker);
 }
 
 void Processor::getStateInformation (juce::MemoryBlock& destData)
@@ -181,10 +183,11 @@ void Processor::setStateInformation (const void* data, int sizeInBytes)
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
+    // Every instance in the process shares the update check (once a day, from an open editor; never
+    // under pluginval) and, when the build needs one, the activation: locked until this computer is activated.
    #if CREME_REQUIRE_ACTIVATION
-    // Locked until this computer is activated; every instance in the process shares the activation.
-    return new creme::Processor (creme::licensing::Activation::getShared());
+    return new creme::Processor (creme::licensing::Activation::getShared(), creme::update::UpdateChecker::getShared());
    #else
-    return new creme::Processor();
+    return new creme::Processor (nullptr, creme::update::UpdateChecker::getShared());
    #endif
 }

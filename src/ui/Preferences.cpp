@@ -1,5 +1,7 @@
 #include "Preferences.h"
 
+#include "SettingsFile.h"
+
 #include <cmath>
 
 namespace creme::ui
@@ -13,20 +15,7 @@ namespace
 
     juce::PropertiesFile::Options fileOptions (juce::InterProcessLock& lock)
     {
-        juce::PropertiesFile::Options options;
-        options.applicationName = "Creme";
-        options.filenameSuffix = ".settings";
-       #if JUCE_LINUX || JUCE_BSD
-        options.folderName = ".config/Anymeans";
-       #else
-        options.folderName = "Anymeans";
-       #endif
-        options.osxLibrarySubFolder = "Application Support";
-        options.commonToAllUsers = false;
-        options.ignoreCaseOfKeyNames = false;
-        options.doNotSave = false;
-        options.millisecondsBeforeSaving = -1;   // written explicitly, straight after each change
-        options.storageFormat = juce::PropertiesFile::storeAsXML;
+        auto options = settings::fileOptions();
         options.processLock = &lock;             // several hosts may run the plug-in at once
         return options;
     }
@@ -43,7 +32,7 @@ namespace
 }
 
 Preferences::Preferences()
-    : fileLock ("com.anymeans.creme.settings")
+    : fileLock (settings::lockName)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 

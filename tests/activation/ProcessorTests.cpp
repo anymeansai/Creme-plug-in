@@ -306,6 +306,11 @@ CREME_TEST (theBuildSwitchDecidesThePlugIn)
         CHECK (processor->getActivation()->getOptions().serverBaseUrl == config::serverBaseUrl);
         CHECK (processor->getActivation()->getOptions().file == ActivationStore::defaultFile());
         CHECK (processor->isLocked() == ! processor->getActivation()->isActivated());
+
+        // And the process's own update check (which asks nothing until an editor has been open a while).
+        CHECK (processor->getUpdateChecker() != nullptr);
+        CHECK (processor->getUpdateChecker() == creme::update::UpdateChecker::getShared());
+        CHECK (processor->getUpdateChecker()->getOptions().serverBaseUrl == config::serverBaseUrl);
     }
    #else
     // Off (the default): exactly the plug-in as it was. No activation, never locked, no network.
@@ -317,6 +322,14 @@ CREME_TEST (theBuildSwitchDecidesThePlugIn)
     {
         CHECK (processor->getActivation() == nullptr);
         CHECK (! processor->isLocked());
+
+        // The process's own update check, with the store's settings. (It reads the per-user settings
+        // file but writes nothing, and asks nothing: the editor below is gone before the message loop
+        // runs again, and a check waits for an editor that has been open for a while.)
+        CHECK (processor->getUpdateChecker() != nullptr);
+        CHECK (processor->getUpdateChecker() == creme::update::UpdateChecker::getShared());
+        CHECK (processor->getUpdateChecker()->getOptions().serverBaseUrl == config::serverBaseUrl);
+        CHECK (processor->getUpdateChecker()->getOptions().delayMs >= 500);
 
         // No editor panel and no menu item for it either.
         std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditorIfNeeded());
@@ -335,6 +348,9 @@ CREME_TEST (theBuildSwitchDecidesThePlugIn)
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
                 CHECK (it.getItem().itemID != creme::Editor::deactivateMenuItemId);
         }
+
+        editor.reset();
+        CHECK (! processor->getUpdateChecker()->isChecking());
     }
    #endif
 }

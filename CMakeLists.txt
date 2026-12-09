@@ -47,6 +47,7 @@ file(GLOB_RECURSE CREME_DSP_SOURCES  CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_D
 file(GLOB_RECURSE CREME_UI_SOURCES   CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp")
 file(GLOB         CREME_FONT_ASSETS  CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/*.ttf")
 file(GLOB         CREME_LICENSING_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/licensing/*.cpp")
+file(GLOB         CREME_UPDATE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/update/*.cpp")
 
 set(CREME_COMMON_DEFINITIONS
     JUCE_WEB_BROWSER=0
@@ -111,7 +112,8 @@ target_sources(Creme PRIVATE
     src/Parameters.cpp
     ${CREME_DSP_SOURCES}
     ${CREME_UI_SOURCES}
-    ${CREME_LICENSING_SOURCES})
+    ${CREME_LICENSING_SOURCES}
+    ${CREME_UPDATE_SOURCES})
 
 target_include_directories(Creme PRIVATE src)
 target_compile_definitions(Creme PUBLIC ${CREME_COMMON_DEFINITIONS} JUCE_MODAL_LOOPS_PERMITTED=0
@@ -151,9 +153,11 @@ if(CREME_BUILD_TESTS)
     add_test(NAME CremeDspTests COMMAND CremeTests)
 
     # Licence activation: the key, the licence check, the store's replies through a fake transport,
-    # the stored licence, and the processor and editor driven as a host would drive them. Nothing
-    # here reaches the network or the user's own settings.
-    file(GLOB CREME_ACTIVATION_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/activation/*.cpp")
+    # the stored licence, and the processor and editor driven as a host would drive them. And the
+    # update check (tests/update): versions, the store's replies, once a day, the notice in the
+    # editor. Nothing here reaches the network or the user's own settings.
+    file(GLOB CREME_ACTIVATION_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/activation/*.cpp"
+                                                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/update/*.cpp")
 
     juce_add_console_app(CremeActivationTests PRODUCT_NAME "CremeActivationTests")
     target_sources(CremeActivationTests PRIVATE
@@ -162,7 +166,8 @@ if(CREME_BUILD_TESTS)
         src/Parameters.cpp
         ${CREME_DSP_SOURCES}
         ${CREME_UI_SOURCES}
-        ${CREME_LICENSING_SOURCES})
+        ${CREME_LICENSING_SOURCES}
+        ${CREME_UPDATE_SOURCES})
     target_include_directories(CremeActivationTests PRIVATE src tests)
     # The tests pump the message loop by hand, which the plug-in itself never does.
     target_compile_definitions(CremeActivationTests PRIVATE
@@ -193,7 +198,8 @@ if(CREME_BUILD_TOOLS)
         tools/Snapshot.cpp
         src/Parameters.cpp
         ${CREME_UI_SOURCES}
-        ${CREME_LICENSING_SOURCES})
+        ${CREME_LICENSING_SOURCES}
+        ${CREME_UPDATE_SOURCES})
     target_include_directories(CremeSnapshot PRIVATE src)
     # The tool pumps the message loop by hand, which the plug-in itself never does.
     target_compile_definitions(CremeSnapshot PRIVATE ${CREME_COMMON_DEFINITIONS} JUCE_MODAL_LOOPS_PERMITTED=1)
