@@ -34,7 +34,7 @@ Crème needs a licence key: it is in your purchase email. (Only a build made wit
 
 ## Updates
 
-At most once a day, shortly after you open Crème's window, it asks the AnyMeans store in the background whether a newer version is out (never while Crème loads, never on the audio thread). The request carries Crème's product ID and nothing else: no key, no computer ID. If there is a newer version, a small notice at the foot of the window says so, with **Download** (it opens the download in your browser) and **×**, which hides it for good for that version (a later one is shown). Download only ever opens anymeansaudio.com or Crème's own Releases page on GitHub, never another site. If the store cannot be reached, nothing changes. When it last asked and what it found are kept with your user settings (`Creme.settings`). To turn it off, untick **Check for updates** in the settings (gear) menu: then nothing is sent at all.
+At most once a day, shortly after you open Crème's window, it asks the AnyMeans store in the background whether a newer version is out (never while Crème loads, never on the audio thread). The request carries Crème's product ID and nothing else: no key, no computer ID. If there is a newer version, a small notice at the foot of the window says so, with **Download** (it opens the download in your browser) and **×**, which hides it for good for that version (a later one is shown). Download only ever opens anymeansaudio.com, never another site. If the store cannot be reached, nothing changes. When it last asked and what it found are kept with your user settings (`Creme.settings`). To turn it off, untick **Check for updates** in the settings (gear) menu: then nothing is sent at all.
 
 ## How to use
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// The licence store, the key its licences are checked with, and where updates are downloaded
+// The licence store, the key its licences are checked with, and the site updates are downloaded
 // from. These are the only copies of these values: change them here. docs/ACTIVATION.md describes
 // the store and the licence format.
 
@@ -10,14 +10,11 @@ namespace creme::licensing::config
 /** The AnyMeans store (a Cloudflare Worker). HTTPS, with the certificate checked. */
 inline constexpr const char* serverBaseUrl = "https://anymeans-store.selfiat-marketing.workers.dev";
 
-/** The only places the update notice's Download button opens (update/UpdateProtocol.h, isSafeUrl):
-    AnyMeans's own site, officialDomain or any subdomain of it (dl.anymeansaudio.com, ...), and
-    Crème's Releases page on GitHub, officialReleasesHost with a path under officialReleasesPath.
-    A link from the store to anywhere else is never shown or opened.
+/** The only site the update notice's Download button opens (update/UpdateProtocol.h, isSafeUrl):
+    AnyMeans's own, officialDomain or any subdomain of it (dl.anymeansaudio.com, ...). A link from
+    the store to anywhere else is never shown or opened.
 */
 inline constexpr const char* officialDomain = "anymeansaudio.com";
-inline constexpr const char* officialReleasesHost = "github.com";
-inline constexpr const char* officialReleasesPath = "/anymeansai/Creme-plug-in/releases";
 
 /** Crème's product ID at the store. A key activates only the product it was sold for. */
 inline constexpr const char* productId = "prod_Ve87zT8mss1owN";

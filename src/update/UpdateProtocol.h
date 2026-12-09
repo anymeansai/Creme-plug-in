@@ -82,12 +82,9 @@ Answer interpretVersionReply (const Response&, Platform = thisPlatform());
     shell would expand it: Linux opens links through /bin/sh) and '[' ']'; every '%' an escape of two
     hex digits, and at most one '#'.
 
-    And it must go to one of AnyMeans's own places (licensing/LicenseConfig.h), nowhere else:
-    officialDomain (anymeansaudio.com) or any subdomain of it, any path; or officialReleasesHost
-    (github.com) with a path under officialReleasesPath, Crème's Releases page (that, then '/', '?',
-    '#' or the end), with no '%' and no "." or ".." segment in its path, so that a browser cannot
-    resolve it to another page on GitHub. The host and the Releases path are compared in any case
-    (of the letters A to Z, whatever the locale).
+    And it must go to AnyMeans's own site (licensing/LicenseConfig.h), nowhere else: officialDomain
+    (anymeansaudio.com) or any subdomain of it, compared in any case (of the letters A to Z, whatever
+    the locale), any path.
 */
 bool isSafeUrl (const juce::String&);
 

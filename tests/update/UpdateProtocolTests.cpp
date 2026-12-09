@@ -312,21 +312,12 @@ CREME_TEST (updateOnlySafeHttpsLinksAreKept)
 
 CREME_TEST (updateLinksGoOnlyToAnyMeansOwnPlaces)
 {
-    // AnyMeans's site or any subdomain of it, any path; Crème's Releases page on GitHub, or under it.
+    // AnyMeans's site or any subdomain of it, any path.
     for (const auto* official : { "https://anymeansaudio.com/creme", "https://anymeansaudio.com", "https://anymeansaudio.com/",
                                   "https://dl.anymeansaudio.com/Creme-2.0.0-macOS.pkg",
                                   "https://downloads.anymeansaudio.com/Creme-2.0.0-Windows.exe",
                                   "https://eu.dl.anymeansaudio.com/x.zip", "https://AnyMeansAudio.COM/creme",
-                                  "https://DL.ANYMEANSAUDIO.COM/Creme.pkg", "https://anymeansaudio.com/a%2Fb?c=%20#d",
-                                  "https://github.com/anymeansai/Creme-plug-in/releases",
-                                  "https://github.com/anymeansai/Creme-plug-in/releases/",
-                                  "https://github.com/anymeansai/Creme-plug-in/releases/latest",
-                                  "https://github.com/anymeansai/Creme-plug-in/releases/tag/v0.2.0",
-                                  "https://github.com/anymeansai/Creme-plug-in/releases/download/v0.2.0/Creme-0.2.0-macOS.pkg",
-                                  "https://github.com/anymeansai/Creme-plug-in/releases?x#y",
-                                  "https://github.com/anymeansai/Creme-plug-in/releases#top",
-                                  "https://github.com/anymeansai/Creme-plug-in/releases?q=v0.2%20beta",
-                                  "https://GitHub.com/AnyMeansAI/creme-plug-in/releases/latest" })
+                                  "https://DL.ANYMEANSAUDIO.COM/Creme.pkg", "https://anymeansaudio.com/a%2Fb?c=%20#d" })
         CHECK_MSG (isSafeUrl (official), "refused: " << official);
 
     // Anywhere else, however much like them it looks.
@@ -336,6 +327,11 @@ CREME_TEST (updateLinksGoOnlyToAnyMeansOwnPlaces)
                                    "https://anymeansaudio.com@evil.com/", "https://evil.com/anymeansaudio.com",
                                    "https://evil.com/?https://anymeansaudio.com", "https://evil.com#.anymeansaudio.com",
                                    "https://anymeans-store.selfiat-marketing.workers.dev/creme", "https://example.com/Creme.exe",
+                                   // Not GitHub either, not even Crème's own Releases page.
+                                   "https://github.com/anymeansai/Creme-plug-in/releases",
+                                   "https://github.com/anymeansai/Creme-plug-in/releases/latest",
+                                   "https://github.com/anymeansai/Creme-plug-in/releases/download/v0.2.0/Creme-0.2.0-macOS.pkg",
+                                   "https://GitHub.com/AnyMeansAI/creme-plug-in/releases/latest",
                                    "https://github.com/anymeansai/Creme-plug-in/releasesX",
                                    "https://github.com/anymeansai/Creme-plug-in/releases-evil",
                                    "https://github.com/anymeansai/Creme-plug-in/releases.evil",
@@ -353,29 +349,6 @@ CREME_TEST (updateLinksGoOnlyToAnyMeansOwnPlaces)
                                    "https://anymeansai.github.io/Creme-plug-in/releases" })
         CHECK_MSG (! isSafeUrl (elsewhere), "accepted: " << elsewhere);
 
-    // Nothing a browser would take to another page on GitHub: it drops "." and ".." segments, also
-    // written as escapes, so ".../releases/../../evil" is github.com/evil. No '%' in the path at all.
-    for (const auto* away : { "https://github.com/anymeansai/Creme-plug-in/releases/../../evil",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/%2e%2e/%2e%2e/evil",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/./x",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/%2E./x",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/.%2e/x",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/..",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/.",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/..?x",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/..#x",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/x/../../../evil",
-                              "https://github.com/anymeansai/Creme-plug-in/releases%2F..%2F..%2Fevil",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/%61",
-                              // A browser also takes '\' as '/' and drops tabs, line feeds and
-                              // carriage returns, so these are github.com/anymeansai/evil and
-                              // github.com/evil (the characters are never allowed in a link at all).
-                              "https://github.com/anymeansai/Creme-plug-in/releases/x\\..\\..\\..\\evil",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/.\r./.\r./.\r./evil",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/.\t./.\t./.\t./evil",
-                              "https://github.com/anymeansai/Creme-plug-in/releases/.\n./.\n./.\n./evil" })
-        CHECK_MSG (! isSafeUrl (away), "accepted: " << away);
-
     // A download from anywhere else is left out: Download opens the release's page instead...
     for (const auto platform : { Platform::windows, Platform::macOS })
     {
@@ -391,24 +364,26 @@ CREME_TEST (updateLinksGoOnlyToAnyMeansOwnPlaces)
     // ...or, if that is elsewhere too, nothing (and the notice has no Download button).
     const auto none = interpretVersionReply (storeReply ("2.0.0", "https://anymeansaudio.com.evil.com/Creme.exe",
                                                          "https://dl.anymeansaudio.com/Creme.pkg",
-                                                         "https://github.com/anymeansai/Creme-plug-in/releases/../../evil"),
+                                                         "https://github.com/anymeansai/Creme-plug-in/releases"),
                                              Platform::windows);
     CHECK (none.kind == Answer::Kind::release);
     CHECK (none.release.downloadUrl.isEmpty() && none.release.notesUrl.isEmpty());
     CHECK (none.release.getLink().isEmpty());
 
-    // Crème's Releases page on GitHub is as good as AnyMeans's site.
-    const auto fromGitHub = interpretVersionReply (storeReply ("2.0.0", "https://evil.example.com/Creme.exe", "",
+    // Crème's Releases page on GitHub is not AnyMeans's site either: no link at all.
+    const auto fromGitHub = interpretVersionReply (storeReply ("2.0.0", "https://github.com/anymeansai/Creme-plug-in/releases/download/v2.0.0/Creme.exe", "",
                                                                "https://github.com/anymeansai/Creme-plug-in/releases/tag/v2.0.0"),
                                                    Platform::windows);
-    CHECK (fromGitHub.release.getLink() == "https://github.com/anymeansai/Creme-plug-in/releases/tag/v2.0.0");
+    CHECK (fromGitHub.kind == Answer::Kind::release);
+    CHECK (fromGitHub.release.getLink().isEmpty());
 }
 
 CREME_TEST (updateOfficialLinksAreKnownInEveryLocale)
 {
     // A host that calls setlocale (LC_ALL, "") (Qt and GTK hosts on Linux do) in a Turkish or
     // Azerbaijani locale makes the C library's case functions turn 'I' into a dotless 'ı' and 'i' into
-    // 'İ', so a comparison "in any case" made with them no longer finds "GITHUB.COM" to be github.com.
+    // 'İ', so a comparison "in any case" made with them no longer finds "DL.ANYMEANSAUDIO.COM" to be
+    // dl.anymeansaudio.com.
     // Where such a locale is installed, the same links must be kept, and the same ones refused.
     const std::string before (std::setlocale (LC_CTYPE, nullptr));
     auto tried = 0;
@@ -420,17 +395,13 @@ CREME_TEST (updateOfficialLinksAreKnownInEveryLocale)
 
         ++tried;
 
-        for (const auto* official : { "https://GITHUB.COM/anymeansai/Creme-plug-in/releases",
-                                      "https://github.com/AnyMeansAI/Creme-plug-in/releases/tag/v0.2.0",
-                                      "https://github.com/anymeansai/CREME-PLUG-IN/RELEASES",
-                                      "https://DL.ANYMEANSAUDIO.COM/Creme.pkg", "https://AnyMeansAudio.COM/creme",
-                                      "https://dl.anymeansaudio.com/Creme.pkg",
-                                      "https://github.com/anymeansai/Creme-plug-in/releases/download/v0.2.0/Creme.pkg" })
+        for (const auto* official : { "https://DL.ANYMEANSAUDIO.COM/Creme.pkg", "https://AnyMeansAudio.COM/creme",
+                                      "https://ANYMEANSAUDIO.COM/CREME", "https://dl.anymeansaudio.com/Creme.pkg",
+                                      "https://Downloads.AnyMeansAudio.Com/Creme-Windows.exe" })
             CHECK_MSG (isSafeUrl (official), "refused in " << locale << ": " << official);
 
-        for (const auto* elsewhere : { "https://GITHUB.COM/ANYMEANSAI/OTHER/RELEASES", "https://EVIL.COM/anymeansaudio.com",
-                                       "https://ANYMEANSAUDIO.COM.EVIL.COM/creme",
-                                       "https://GITHUB.COM/ANYMEANSAI/CREME-PLUG-IN/RELEASES/../../EVIL" })
+        for (const auto* elsewhere : { "https://GITHUB.COM/ANYMEANSAI/CREME-PLUG-IN/RELEASES", "https://EVIL.COM/anymeansaudio.com",
+                                       "https://ANYMEANSAUDIO.COM.EVIL.COM/creme", "https://EVILANYMEANSAUDIO.COM/creme" })
             CHECK_MSG (! isSafeUrl (elsewhere), "accepted in " << locale << ": " << elsewhere);
     }
 

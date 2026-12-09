@@ -134,7 +134,7 @@ namespace
     /** The text with 'A' to 'Z' made lower case and nothing else changed, whatever the locale.
         (juce::String's toLowerCase and ...IgnoreCase go through the C library's towlower and
         towupper, which follow the host's locale: in a Turkish or Azerbaijani one, 'I' becomes a
-        dotless 'ı', and "GITHUB.COM" would no longer be github.com.)
+        dotless 'ı', and "ANYMEANSAUDIO.COM" would no longer be anymeansaudio.com.)
     */
     juce::String asciiLowerCase (const juce::String& text)
     {
@@ -147,52 +147,16 @@ namespace
         return lower;
     }
 
-    /** Whether a link goes to one of AnyMeans's own places (licensing/LicenseConfig.h): its site or
-        a subdomain of it, any path; or Crème's Releases page on GitHub, or something under it.
-        (target: all that follows the host, from its '/', '?' or '#' on; the host is a well-formed
-        one, which is checked first. The link's characters are checked first too: no '\', which a
-        browser takes as '/', and no tab, line feed or carriage return, which it drops, so that
-        splitting the path at '/' below finds every segment a browser would.)
+    /** Whether a link's host is AnyMeans's own site (licensing/LicenseConfig.h) or a subdomain of
+        it, in any case. (The host is a well-formed one, which is checked first.)
     */
-    bool isOfficialLocation (const juce::String& host, const juce::String& target)
+    bool isOfficialHost (const juce::String& host)
     {
-        using namespace licensing::config;
-
         // Compared in any case (ASCII only: see asciiLowerCase).
         const auto name = asciiLowerCase (host);
-        const auto domain = asciiLowerCase (officialDomain);
+        const auto domain = asciiLowerCase (licensing::config::officialDomain);
 
-        if (name == domain || name.endsWith ("." + domain))
-            return true;
-
-        if (name != asciiLowerCase (officialReleasesHost))
-            return false;
-
-        // The page itself or something under it ("/releasesX" is another page). GitHub takes the
-        // owner and the repository in any case.
-        const auto releases = asciiLowerCase (officialReleasesPath);
-
-        if (! asciiLowerCase (target).startsWith (releases))
-            return false;
-
-        const auto next = target[releases.length()];        // 0 at the end
-
-        if (next != 0 && next != '/' && next != '?' && next != '#')
-            return false;
-
-        // Nothing a browser would take somewhere else on GitHub: it drops "." and ".." segments from
-        // the path (also when written as escapes, "%2e"), and ".../releases/../../x" is github.com/x.
-        const auto pathEnd = target.indexOfAnyOf ("?#");
-        const auto path = pathEnd < 0 ? target : target.substring (0, pathEnd);
-
-        if (path.containsChar ('%'))
-            return false;
-
-        for (const auto& segment : juce::StringArray::fromTokens (path, "/", ""))
-            if (segment == "." || segment == "..")
-                return false;
-
-        return true;
+        return name == domain || name.endsWith ("." + domain);
     }
 }
 
@@ -231,7 +195,6 @@ bool isSafeUrl (const juce::String& url)
     const auto rest = url.substring (schemeLength);
     const auto hostEnd = rest.indexOfAnyOf ("/?#");
     const auto host = hostEnd < 0 ? rest : rest.substring (0, hostEnd);
-    const auto target = hostEnd < 0 ? juce::String() : rest.substring (hostEnd);
 
     // A host name alone: no "user:password@" in front of it, which could make a link look as if it
     // went somewhere it does not, and no port (AnyMeans's places need none).
@@ -239,7 +202,7 @@ bool isSafeUrl (const juce::String& url)
         return false;
 
     // (An empty host, one with no dot and one that ends in '.' can be none of AnyMeans's places
-    // either, so isOfficialLocation would refuse them too: those three tests are a second line, in
+    // either, so isOfficialHost would refuse them too: those three tests are a second line, in
     // case the places in LicenseConfig.h are ever changed.)
     if (host.isEmpty() || ! host.containsChar ('.') || host.startsWithChar ('.') || host.endsWithChar ('.')
         || host.startsWithChar ('-') || host.contains (".."))
@@ -249,7 +212,7 @@ bool isSafeUrl (const juce::String& url)
         if (! isHostCharacter (c))
             return false;
 
-    return isOfficialLocation (host, target);
+    return isOfficialHost (host);
 }
 
 juce::String oneLine (const juce::String& text, int maximumLength)

@@ -606,7 +606,7 @@ CREME_TEST (updateNeverShowsOrOpensALinkToAnywhereButAnyMeans)
     }
 
     w.opened->clear();
-    writeLinks ("https://anymeansaudio.com.evil.com/Creme.exe", "https://github.com/anymeansai/Creme-plug-in/releases/../../evil");
+    writeLinks ("https://anymeansaudio.com.evil.com/Creme.exe", "https://github.com/anymeansai/Creme-plug-in/releases");
 
     {
         const auto checker = w.makeChecker();
