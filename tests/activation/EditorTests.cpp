@@ -315,6 +315,7 @@ CREME_TEST (editorShowsEveryFailureAndAllowsRetry)
         { failureReply (403, "invalid_key", invalidKeyText()), invalidKeyText() },
         { failureReply (403, "unknown_key", unknownKeyText()), unknownKeyText() },
         { failureReply (403, "wrong_product", wrongProductText()), wrongProductText() },
+        { failureReply (409, "activation_limit", limitTextOneMachine()), limitTextOneMachine() },
         { failureReply (409, "activation_limit", limitText()), limitText() },
         { failureReply (409, "activation_limit", limitTextWithoutAdvice()),
           limitTextWithoutAdvice() + " Deactivate it on the other computer, or contact support@anymeansaudio.com." },

@@ -44,7 +44,7 @@ public:
         juce::String serverBaseUrl;
         juce::String productId;
         juce::String productName;                   // in the notice when the store gives no name: "Crème"
-        juce::String currentVersion;                // this build's: "0.1.0"
+        juce::String currentVersion;                // this build's: CREME_VERSION_STRING, the CMake project's version
         Platform platform = thisPlatform();
         int timeoutMs = 5000;
         int delayMs = 1500;                         // after an editor opens
@@ -75,7 +75,7 @@ public:
         juce::String product;       // the store's name for it, or Options::productName: "Crème"
         juce::String message;       // the store's own text, or empty
         juce::String text;          // the message, or "<product> <version> is available"
-        juce::String link;          // what Download opens (https only), or empty: no Download button
+        juce::String link;          // this platform's installer, what Download opens, or empty: no Download button
 
         bool operator== (const Notice& other) const noexcept
         {

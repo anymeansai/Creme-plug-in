@@ -6,6 +6,7 @@
 #include "UpdateSupport.h"
 
 #include "PluginProcessor.h"
+#include "SettingsFile.h"
 #include "ui/ActivationPanel.h"
 #include "ui/Editor.h"
 #include "ui/UpdateNotice.h"
@@ -191,6 +192,86 @@ CREME_TEST (updateNoticeTextAndDownloadFollowTheReply)
     ln.editor->setSize (juce::roundToInt (creme::Editor::baseWidth * 0.75f), juce::roundToInt (creme::Editor::baseHeight * 0.75f));
     pump (10);
     CHECK (named->getShownText().endsWith ("12.345.6789 is available"));
+}
+
+CREME_TEST (updateDownloadIsThisPlatformsInstallerOrNothing)
+{
+    // A build of the version the live store names, told of 0.2.0 in the store's own bytes.
+    const auto buildOf = [] (World& world, Platform platform)
+    {
+        auto o = world.options (platform);
+        o.currentVersion = liveStoreVersion;
+        return world.makeChecker (o);
+    };
+
+    // With its installers: DOWNLOAD, opening this platform's.
+    for (const auto& [platform, installer] : { std::pair (Platform::windows, liveWindowsInstaller),
+                                               std::pair (Platform::macOS, liveMacInstaller) })
+    {
+        World world;
+        world.fetcher->push (liveCremeReply ("\"0.2.0\"", liveWindowsInstaller, liveMacInstaller));
+        Window w (buildOf (world, platform));
+
+        CHECK (pumpUntil ([&] { return w.noticeShowing(); }));
+        CHECK (w.notice()->getText() == juce::String::fromUTF8 ("Cr\xc3\xa8me 0.2.0 is available"));
+        CHECK (w.notice()->getShownText() == w.notice()->getText());
+        CHECK (w.download() != nullptr && w.download()->isVisible());
+
+        w.click (w.download());
+        CHECK (world.opened->size() == 1 && world.opened->front() == juce::String (installer).unquoted());
+    }
+
+    // No installer for this platform: null (the store's reply today), refused, or on GitHub. The
+    // notice, with no DOWNLOAD; the product page the store also sends is not opened in its place.
+    struct Case { const char* windows; const char* mac; };
+
+    for (const auto& c : { Case { "null", "null" },
+                           Case { "\"http://downloads.anymeansaudio.com/Creme-0.2.0-Windows.exe\"", "\"javascript:alert(1)\"" },
+                           Case { "\"https://evil.example.com/Creme-0.2.0-Windows.exe\"", "\"https://anymeansaudio.com.evil.com/Creme.pkg\"" },
+                           Case { "\"https://github.com/anymeansai/Creme-plug-in/releases/download/v0.2.0/Creme-0.2.0-Windows.exe\"",
+                                  "\"https://github.com/anymeansai/Creme-plug-in/releases/download/v0.2.0/Creme-0.2.0-macOS.pkg\"" } })
+    {
+        for (const auto platform : { Platform::windows, Platform::macOS })
+        {
+            World world;
+            world.fetcher->push (liveCremeReply ("\"0.2.0\"", c.windows, c.mac));
+            const auto checker = buildOf (world, platform);
+            Window w (checker);
+
+            CHECK (pumpUntil ([&] { return w.noticeShowing(); }));
+            CHECK (w.notice()->getText() == juce::String::fromUTF8 ("Cr\xc3\xa8me 0.2.0 is available"));
+            CHECK_MSG (w.download() != nullptr && ! w.download()->isVisible(), c.windows << " " << c.mac);
+            CHECK (w.dismiss()->isVisible());
+
+            // Even pressed (it cannot be, hidden), and asked directly: nothing is opened.
+            w.click (w.download());
+            CHECK (! checker->openLink());
+            CHECK (world.opened->empty());
+        }
+    }
+
+    // A settings file from an earlier build that kept the product page ("updateNotesUrl") beside a
+    // release with no installer: no DOWNLOAD, nothing opened.
+    World old;
+    {
+        juce::PropertiesFile file (old.settingsFile(), creme::settings::fileOptions());
+        file.setValue ("updateVersion", "0.2.0");
+        file.setValue ("updateProduct", juce::String::fromUTF8 ("Cr\xc3\xa8me"));
+        file.setValue ("updateDownloadUrl", "");
+        file.setValue ("updateNotesUrl", "https://anymeansaudio.com/creme");
+        file.setValue ("updateLastCheck", juce::String (old.clock->load()));
+        CHECK (file.save());
+    }
+
+    const auto checker = buildOf (old, Platform::windows);
+    Window w (checker);
+    CHECK (w.noticeShowing());
+    CHECK (w.download() != nullptr && ! w.download()->isVisible());
+    w.click (w.download());
+    CHECK (! checker->openLink());
+    CHECK (old.opened->empty());
+    settle();
+    CHECK (old.fetcher->numRequests() == 0);        // checked today already: nothing asked
 }
 
 CREME_TEST (updateNoticeHidesUnderTheHowToAndTheLicencePanels)

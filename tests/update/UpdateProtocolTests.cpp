@@ -1,8 +1,11 @@
 // The update check's pieces on their own: comparing versions, reading the store's reply (good,
-// "latestVersion": null, "ok": false, wrong types, missing fields, garbage, a huge body), and which
-// links may be opened (safe ones, to AnyMeans's own places only).
+// "latestVersion": null, "ok": false, wrong types, missing fields, garbage, a huge body, and the
+// live store's own bytes for Crème), and which links may be opened (this platform's installer only,
+// and only to AnyMeans's own places: never the product page in its place).
 
 #include "UpdateSupport.h"
+
+#include "licensing/LicenseConfig.h"
 
 #include <clocale>
 #include <cstdio>
@@ -105,15 +108,17 @@ CREME_TEST (updateGoodReplyGivesTheReleaseForThisPlatform)
     CHECK (windows.release.product == juce::String::fromUTF8 ("Cr\xc3\xa8me"));
     CHECK (windows.release.message.isEmpty());
     CHECK (windows.release.downloadUrl == "https://downloads.anymeansaudio.com/Creme-0.10.2-Windows.exe");
-    CHECK (windows.release.notesUrl == "https://anymeansaudio.com/creme");
-    CHECK (windows.release.getLink() == windows.release.downloadUrl);
 
     const auto mac = interpretVersionReply (reply, Platform::macOS);
     CHECK (mac.kind == Answer::Kind::release);
     CHECK (mac.release.downloadUrl == "https://dl.anymeansaudio.com/Creme-0.10.2-macOS.pkg");
 
+    // downloadUrl is the Windows installer: a build for another system (Linux) has no installer to
+    // open, so no Download button, though the release is still told of.
     const auto linuxBuild = interpretVersionReply (reply, Platform::other);
-    CHECK (linuxBuild.release.downloadUrl == windows.release.downloadUrl);
+    CHECK (linuxBuild.kind == Answer::Kind::release);
+    CHECK (linuxBuild.release.version == "0.10.2");
+    CHECK (linuxBuild.release.downloadUrl.isEmpty());
 
     // The store's example, word for word (another product's, but the same shape).
     const auto example = interpret (R"({
@@ -147,6 +152,54 @@ CREME_TEST (updateNullLatestVersionIsNoRelease)
     CHECK (interpretVersionReply (storeReply ("soon")).kind == Answer::Kind::noRelease);
 }
 
+CREME_TEST (updateReadsTheLiveStoresReplyForCreme)
+{
+    // The bytes themselves: compact, and the accent in raw UTF-8 (two bytes), not escaped.
+    const std::string bytes (liveCremeReplyBytes);
+    CHECK (bytes.find ("\"product\":\"Cr\xc3\xa8me\"") != std::string::npos);
+    CHECK (bytes.find ("\\u") == std::string::npos);
+    CHECK (bytes.find (' ') == std::string::npos);
+    CHECK (liveCremeBody() == juce::String::fromUTF8 (liveCremeReplyBytes));
+
+    // Today's reply: 0.1.0, no installers, the product page, no message.
+    for (const auto platform : { Platform::windows, Platform::macOS, Platform::other })
+    {
+        const auto today = interpretVersionReply (replyWith (200, juce::String::fromUTF8 (liveCremeReplyBytes)), platform);
+        CHECK (today.kind == Answer::Kind::release);
+        CHECK (today.release.version == liveStoreVersion);
+        CHECK (today.release.product == juce::String::fromUTF8 ("Cr\xc3\xa8me"));
+        CHECK (today.release.product.length() == 5);                   // one character for the è
+        CHECK (today.release.message.isEmpty());
+        CHECK (today.release.downloadUrl.isEmpty());                    // null: no link, the page is not one
+    }
+
+    // 0.2.0 with its installers: each platform its own.
+    const auto release = liveCremeReply ("\"0.2.0\"", liveWindowsInstaller, liveMacInstaller);
+    const auto windows = interpretVersionReply (release, Platform::windows);
+    const auto mac = interpretVersionReply (release, Platform::macOS);
+    CHECK (windows.kind == Answer::Kind::release && mac.kind == Answer::Kind::release);
+    CHECK (windows.release.version == "0.2.0");
+    CHECK (windows.release.product == juce::String::fromUTF8 ("Cr\xc3\xa8me"));
+    CHECK (windows.release.downloadUrl == juce::String (liveWindowsInstaller).unquoted());
+    CHECK (mac.release.downloadUrl == juce::String (liveMacInstaller).unquoted());
+
+    // A message of "" (a KV override can send one): no message, so the notice builds its own text.
+    const auto emptyMessage = interpretVersionReply (liveCremeReply ("\"0.2.0\"", liveWindowsInstaller, liveMacInstaller, "\"\""),
+                                                     Platform::windows);
+    CHECK (emptyMessage.kind == Answer::Kind::release);
+    CHECK (emptyMessage.release.message.isEmpty());
+
+    // Not released (null): nothing to tell.
+    CHECK (interpretVersionReply (liveCremeReply ("null")).kind == Answer::Kind::noRelease);
+
+    // A product the store does not know: its 404 is ignored like any failure.
+    CHECK (interpretVersionReply (liveUnknownProductReply()).kind == Answer::Kind::failed);
+
+    auto unknownAs200 = liveUnknownProductReply();
+    unknownAs200.status = 200;
+    CHECK (interpretVersionReply (unknownAs200).kind == Answer::Kind::failed);
+}
+
 CREME_TEST (updateFailedRepliesAreIgnored)
 {
     // Not reached, or not a 200.
@@ -175,14 +228,23 @@ CREME_TEST (updateFailedRepliesAreIgnored)
     CHECK (fails (replyWithField ("latestVersion", "[\"2.0.0\"]")));
     CHECK (fails (replyWithField ("latestVersion", "{\"version\": \"2.0.0\"}")));
 
-    // The other fields may be missing or null, but not of another type.
-    for (const auto* field : { "product", "message", "downloadUrl", "downloadUrlMac", "notesUrl" })
+    // The other fields it reads may be missing or null, but not of another type.
+    for (const auto* field : { "product", "message", "downloadUrl", "downloadUrlMac" })
     {
         CHECK_MSG (! fails (replyWithField (field, "")), field << " missing");
         CHECK_MSG (! fails (replyWithField (field, "null")), field << " null");
 
         for (const auto* wrong : { "1", "true", "[]", "{}", "[\"https://anymeansaudio.com\"]" })
             CHECK_MSG (fails (replyWithField (field, wrong)), field << ": " << wrong);
+    }
+
+    // "notesUrl" is not read at all, like any field the plug-in has no use for: whatever it holds,
+    // the reply is read the same, and it is never the link.
+    for (const auto* notes : { "", "null", "\"https://anymeansaudio.com/creme\"", "1", "[]", "{}" })
+    {
+        const auto answer = interpret (replyWithField ("notesUrl", notes));
+        CHECK_MSG (answer.kind == Answer::Kind::release, "notesUrl: " << notes);
+        CHECK (answer.release.downloadUrl == "https://downloads.anymeansaudio.com/w.exe");
     }
 
     // Not JSON, or not an object.
@@ -212,14 +274,23 @@ CREME_TEST (updateMissingFieldsLeaveTheReleaseWithoutThem)
     CHECK (bare.release.product.isEmpty());
     CHECK (bare.release.message.isEmpty());
     CHECK (bare.release.downloadUrl.isEmpty());
-    CHECK (bare.release.notesUrl.isEmpty());
-    CHECK (bare.release.getLink().isEmpty());
 
-    // Without this platform's download, the release's page.
-    const auto notesOnly = interpretVersionReply (storeReply ("2.0.0", "", "https://dl.anymeansaudio.com/m.pkg", "https://anymeansaudio.com/creme"),
-                                                  Platform::windows);
-    CHECK (notesOnly.release.downloadUrl.isEmpty());
-    CHECK (notesOnly.release.getLink() == "https://anymeansaudio.com/creme");
+    // Without this platform's installer (missing or null), no link at all: the product page the
+    // store also gives is not used in its place, and the other platform's installer is not either.
+    for (const auto* missing : { "", "null" })
+    {
+        const auto windows = interpretVersionReply (storeReply ("2.0.0", missing, "https://dl.anymeansaudio.com/m.pkg",
+                                                                "https://anymeansaudio.com/creme"),
+                                                    Platform::windows);
+        CHECK (windows.kind == Answer::Kind::release);
+        CHECK (windows.release.downloadUrl.isEmpty());
+
+        const auto mac = interpretVersionReply (storeReply ("2.0.0", "https://downloads.anymeansaudio.com/w.exe", missing,
+                                                            "https://anymeansaudio.com/creme"),
+                                                Platform::macOS);
+        CHECK (mac.kind == Answer::Kind::release);
+        CHECK (mac.release.downloadUrl.isEmpty());
+    }
 }
 
 CREME_TEST (updateHugeOrDeepRepliesAreRefused)
@@ -326,7 +397,7 @@ CREME_TEST (updateLinksGoOnlyToAnyMeansOwnPlaces)
                                    "https://dl.anymeansaudio.com:8443/Creme.pkg", "https://xn--anymeansudio-xyz.com/creme",
                                    "https://anymeansaudio.com@evil.com/", "https://evil.com/anymeansaudio.com",
                                    "https://evil.com/?https://anymeansaudio.com", "https://evil.com#.anymeansaudio.com",
-                                   "https://anymeans-store.selfiat-marketing.workers.dev/creme", "https://example.com/Creme.exe",
+                                   "https://store.anymeansaudio.com.example.net/creme", "https://example.com/Creme.exe",
                                    // Not GitHub either, not even Crème's own Releases page.
                                    "https://github.com/anymeansai/Creme-plug-in/releases",
                                    "https://github.com/anymeansai/Creme-plug-in/releases/latest",
@@ -349,33 +420,36 @@ CREME_TEST (updateLinksGoOnlyToAnyMeansOwnPlaces)
                                    "https://anymeansai.github.io/Creme-plug-in/releases" })
         CHECK_MSG (! isSafeUrl (elsewhere), "accepted: " << elsewhere);
 
-    // A download from anywhere else is left out: Download opens the release's page instead...
+    // An installer from anywhere else is left out, and nothing takes its place, not even AnyMeans's
+    // own product page: no link (and the notice has no Download button).
     for (const auto platform : { Platform::windows, Platform::macOS })
     {
-        const auto toPage = interpretVersionReply (storeReply ("2.0.0", "https://evil.example.com/Creme-2.0.0-Windows.exe",
-                                                               "https://github.com/anymeansai/Other/releases/download/v2/Creme.pkg",
-                                                               "https://anymeansaudio.com/creme"),
-                                                   platform);
-        CHECK (toPage.kind == Answer::Kind::release);
-        CHECK (toPage.release.downloadUrl.isEmpty());
-        CHECK (toPage.release.getLink() == "https://anymeansaudio.com/creme");
+        const auto none = interpretVersionReply (storeReply ("2.0.0", "https://evil.example.com/Creme-2.0.0-Windows.exe",
+                                                             "https://github.com/anymeansai/Other/releases/download/v2/Creme.pkg",
+                                                             "https://anymeansaudio.com/creme"),
+                                                 platform);
+        CHECK (none.kind == Answer::Kind::release);
+        CHECK (none.release.downloadUrl.isEmpty());
     }
 
-    // ...or, if that is elsewhere too, nothing (and the notice has no Download button).
-    const auto none = interpretVersionReply (storeReply ("2.0.0", "https://anymeansaudio.com.evil.com/Creme.exe",
-                                                         "https://dl.anymeansaudio.com/Creme.pkg",
-                                                         "https://github.com/anymeansai/Creme-plug-in/releases"),
-                                             Platform::windows);
-    CHECK (none.kind == Answer::Kind::release);
-    CHECK (none.release.downloadUrl.isEmpty() && none.release.notesUrl.isEmpty());
-    CHECK (none.release.getLink().isEmpty());
+    const auto lookalike = interpretVersionReply (storeReply ("2.0.0", "https://anymeansaudio.com.evil.com/Creme.exe",
+                                                              "https://dl.anymeansaudio.com/Creme.pkg",
+                                                              "https://github.com/anymeansai/Creme-plug-in/releases"),
+                                                  Platform::windows);
+    CHECK (lookalike.kind == Answer::Kind::release);
+    CHECK (lookalike.release.downloadUrl.isEmpty());
 
-    // Crème's Releases page on GitHub is not AnyMeans's site either: no link at all.
-    const auto fromGitHub = interpretVersionReply (storeReply ("2.0.0", "https://github.com/anymeansai/Creme-plug-in/releases/download/v2.0.0/Creme.exe", "",
-                                                               "https://github.com/anymeansai/Creme-plug-in/releases/tag/v2.0.0"),
-                                                   Platform::windows);
-    CHECK (fromGitHub.kind == Answer::Kind::release);
-    CHECK (fromGitHub.release.getLink().isEmpty());
+    // An installer on GitHub, even Crème's own Releases, is not AnyMeans's site either: no link at all.
+    for (const auto platform : { Platform::windows, Platform::macOS })
+    {
+        const auto fromGitHub = interpretVersionReply (storeReply ("2.0.0",
+                                                                   "https://github.com/anymeansai/Creme-plug-in/releases/download/v2.0.0/Creme-2.0.0-Windows.exe",
+                                                                   "https://github.com/anymeansai/Creme-plug-in/releases/download/v2.0.0/Creme-2.0.0-macOS.pkg",
+                                                                   "https://anymeansaudio.com/creme"),
+                                                       platform);
+        CHECK (fromGitHub.kind == Answer::Kind::release);
+        CHECK (fromGitHub.release.downloadUrl.isEmpty());
+    }
 }
 
 CREME_TEST (updateOfficialLinksAreKnownInEveryLocale)
@@ -411,24 +485,30 @@ CREME_TEST (updateOfficialLinksAreKnownInEveryLocale)
         std::printf ("    note: no Turkish or Azerbaijani locale here, so upper-case links in one were not tried\n");
 }
 
-CREME_TEST (updateUnsafeLinksFallBackToTheReleasePageOrNothing)
+CREME_TEST (updateUnsafeInstallerLinksGiveNoLink)
 {
-    // This platform's download is not https: the release's page instead.
-    const auto toPage = interpretVersionReply (storeReply ("2.0.0", "http://downloads.anymeansaudio.com/Creme.exe",
-                                                           "https://dl.anymeansaudio.com/m.pkg", "https://anymeansaudio.com/creme"),
-                                               Platform::windows);
-    CHECK (toPage.kind == Answer::Kind::release);
-    CHECK (toPage.release.downloadUrl.isEmpty());
-    CHECK (toPage.release.getLink() == "https://anymeansaudio.com/creme");
+    // This platform's installer is not https: no link, though the product page is a good one.
+    const auto windows = interpretVersionReply (storeReply ("2.0.0", "http://downloads.anymeansaudio.com/Creme.exe",
+                                                            "https://dl.anymeansaudio.com/m.pkg", "https://anymeansaudio.com/creme"),
+                                                Platform::windows);
+    CHECK (windows.kind == Answer::Kind::release);
+    CHECK (windows.release.downloadUrl.isEmpty());
 
-    // Neither is: no link at all (and the notice has no Download button).
-    const auto none = interpretVersionReply (storeReply ("2.0.0", "https://downloads.anymeansaudio.com/w.exe", "javascript:alert(1)",
-                                                         "file:///Applications"),
-                                             Platform::macOS);
-    CHECK (none.kind == Answer::Kind::release);
-    CHECK (none.release.getLink().isEmpty());
+    const auto mac = interpretVersionReply (storeReply ("2.0.0", "https://downloads.anymeansaudio.com/w.exe", "javascript:alert(1)",
+                                                        "https://anymeansaudio.com/creme"),
+                                            Platform::macOS);
+    CHECK (mac.kind == Answer::Kind::release);
+    CHECK (mac.release.downloadUrl.isEmpty());
+}
 
+CREME_TEST (updateRequestGoesToTheStoresOneAddress)
+{
     // The request itself: the store's address and the product, nothing else.
-    CHECK (versionRequestUrl ("https://anymeans-store.selfiat-marketing.workers.dev", "prod_Ve87zT8mss1owN")
-           == "https://anymeans-store.selfiat-marketing.workers.dev/api/version?product=prod_Ve87zT8mss1owN");
+    CHECK (versionRequestUrl ("https://store.anymeansaudio.com", "prod_Ve87zT8mss1owN")
+           == "https://store.anymeansaudio.com/api/version?product=prod_Ve87zT8mss1owN");
+
+    // And the plug-in's own: the one store address, for this product.
+    CHECK (juce::String (creme::licensing::config::serverBaseUrl) == "https://store.anymeansaudio.com");
+    CHECK (versionRequestUrl (creme::licensing::config::serverBaseUrl, creme::licensing::config::productId)
+           == "https://store.anymeansaudio.com/api/version?product=prod_Ve87zT8mss1owN");
 }

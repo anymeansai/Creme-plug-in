@@ -1,6 +1,10 @@
 ﻿; Crème for Windows: installs the VST3 into the standard folder that every Windows host scans,
 ; C:\Program Files\Common Files\VST3. Built by the GitHub Actions workflow with Inno Setup 6:
-;   iscc /DAppVersion=0.1.0 /DSourceDir=<folder holding Creme.vst3> /DOutputDir=<dist> installer\Creme.iss
+;   python3 tools/render-legal.py <legal>
+;   iscc /DAppVersion=0.2.0 /DSourceDir=<folder holding Creme.vst3> /DLegalDir=<legal> /DOutputDir=<dist> installer\Creme.iss
+; The user must accept the End User Licence Agreement (legal/EULA.md) and is shown the privacy policy
+; (legal/PRIVACY.md) before anything is installed; both, and the third-party notices, are also installed
+; as files to read (and removed again by the uninstaller).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -11,6 +15,12 @@
 #ifndef OutputDir
   #define OutputDir "..\dist"
 #endif
+; LegalDir: what tools/render-legal.py wrote (EULA.rtf, PRIVACY.rtf, EULA.html, PRIVACY.html,
+; THIRD_PARTY_NOTICES.html). DocsDir: where the readable copies are installed.
+#ifndef LegalDir
+  #define LegalDir "..\build\legal"
+#endif
+#define DocsDir "{commonpf64}\AnyMeans Audio\Crème"
 
 [Setup]
 ; Never change the AppId: Windows uses it to recognise an installed Crème when it is updated or removed.
@@ -18,10 +28,13 @@ AppId={{6F1C3E2A-9B47-4D8E-A5C1-2E7B90D4F3A8}
 AppName=Crème
 AppVersion={#AppVersion}
 AppVerName=Crème {#AppVersion}
-AppPublisher=AnyMeans
+AppPublisher=AnyMeans Audio
+AppCopyright=Copyright © 2026 AnyMeans Audio. All rights reserved.
 AppPublisherURL=https://anymeansaudio.com
 AppSupportURL=mailto:support@anymeansaudio.com
 DefaultDirName={commoncf64}\VST3
+LicenseFile={#LegalDir}\EULA.rtf
+InfoBeforeFile={#LegalDir}\PRIVACY.rtf
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=no
@@ -38,10 +51,12 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 VersionInfoVersion={#AppVersion}
-VersionInfoCompany=AnyMeans
+VersionInfoCompany=AnyMeans Audio
 VersionInfoProductName=Crème
 
 [Messages]
+WizardInfoBefore=Privacy Policy
+InfoBeforeLabel=Please read the following privacy policy before continuing.
 FinishedLabel=Crème is installed in the VST3 folder. Rescan plug-ins in your DAW to find it.
 
 [InstallDelete]
@@ -50,6 +65,11 @@ Type: filesandordirs; Name: "{commoncf64}\VST3\Creme.vst3"
 
 [Files]
 Source: "{#SourceDir}\Creme.vst3\*"; DestDir: "{commoncf64}\VST3\Creme.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#LegalDir}\EULA.html"; DestDir: "{#DocsDir}"; DestName: "EULA.html"; Flags: ignoreversion
+Source: "{#LegalDir}\PRIVACY.html"; DestDir: "{#DocsDir}"; DestName: "Privacy Policy.html"; Flags: ignoreversion
+Source: "{#LegalDir}\THIRD_PARTY_NOTICES.html"; DestDir: "{#DocsDir}"; DestName: "Third-Party Notices.html"; Flags: ignoreversion
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf64}\VST3\Creme.vst3"
+Type: dirifempty; Name: "{#DocsDir}"
+Type: dirifempty; Name: "{commonpf64}\AnyMeans Audio"

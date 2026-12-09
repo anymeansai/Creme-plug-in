@@ -145,7 +145,23 @@ CREME_TEST (reply403ShowsTheStoresText)
 
 CREME_TEST (reply409ShowsTheStoresTextAndTheAdvice)
 {
-    // The store's real text already names the support address: shown as it is, the advice not repeated.
+    // One machine per key: the store's text today, word for word, is the message shown. It already
+    // names the support address, so the advice is not added.
+    const auto oneMachine = activationResult (failureReply (409, "activation_limit", limitTextOneMachine()));
+    CHECK (oneMachine.outcome == Outcome::limitReached);
+    CHECK (oneMachine.status == 409);
+    CHECK (oneMachine.message == limitTextOneMachine());
+    CHECK (oneMachine.message == "This key is already active on another machine. Deactivate it there first "
+                                 "(or write to support@anymeansaudio.com).");
+
+    // Exactly as the store sends it (compact JSON, from JSON.stringify).
+    const auto raw = activationResult (rawReply (409, "{\"ok\":false,\"code\":\"activation_limit\",\"error\":\"This key is already "
+                                                      "active on another machine. Deactivate it there first (or write to "
+                                                      "support@anymeansaudio.com).\"}"));
+    CHECK (raw.outcome == Outcome::limitReached);
+    CHECK (raw.message == limitTextOneMachine());
+
+    // The plug-in shows whatever the store says: its text for a higher limit too, as it is.
     const auto result = activationResult (failureReply (409, "activation_limit", limitText()));
     CHECK (result.outcome == Outcome::limitReached);
     CHECK (result.status == 409);

@@ -14,9 +14,12 @@ namespace creme::update
 
     checkForUpdates      "1" or "0": the settings menu's "Check for updates" (on when missing)
     updateLastCheck      when the store was last asked, in milliseconds since 1970 (UTC)
-    updateVersion, updateProduct, updateMessage, updateDownloadUrl, updateNotesUrl
-                         the release the store last told of (all empty when there is none)
+    updateVersion, updateProduct, updateMessage, updateDownloadUrl
+                         the release the store last told of (all empty when there is none);
+                         the download is this platform's installer
     updateDismissed      the version whose notice was dismissed
+
+    (An "updateNotesUrl" left by an earlier build is ignored: it is never read, opened or written.)
 
     Everything read back is checked again as if it had come from the store: a version that is not
     one, or a link that is not safe, is dropped.

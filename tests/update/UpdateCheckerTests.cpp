@@ -533,7 +533,8 @@ CREME_TEST (updateKeepsTheOtherSettingsInTheFile)
     CHECK (w.stored ("checkForUpdates") == "1");
     CHECK (w.stored ("updateDismissed") == "2.0.0");
 
-    // Values in the file that are not safe are not used: a link that is not https, a version that is not one.
+    // Values in the file that are not safe are not used: a link that is not https, a version that is
+    // not one. (An earlier build's "updateNotesUrl" is not read at all.)
     {
         juce::PropertiesFile file (w.settingsFile(), creme::settings::fileOptions());
         file.setValue ("updateVersion", "9.0.0");
@@ -563,58 +564,262 @@ CREME_TEST (updateKeepsTheOtherSettingsInTheFile)
 
 CREME_TEST (updateNeverShowsOrOpensALinkToAnywhereButAnyMeans)
 {
-    World w;
-
-    // A store reply whose download goes elsewhere: Download opens the release's page, and only
-    // that is kept.
-    w.fetcher->push (storeReply ("2.0.0", "https://evil.example.com/Creme-2.0.0-Windows.exe",
-                                 "https://dl.anymeansaudio.com/Creme-2.0.0-macOS.pkg", "https://anymeansaudio.com/creme"));
-
+    // A store reply whose installer for this platform goes elsewhere: no link at all. The product
+    // page the store also gives is not opened in its place, and is not kept.
+    for (const auto* elsewhere : { "https://evil.example.com/Creme-2.0.0-Windows.exe",
+                                   "https://github.com/anymeansai/Creme-plug-in/releases/download/v2.0.0/Creme-2.0.0-Windows.exe",
+                                   "http://downloads.anymeansaudio.com/Creme-2.0.0-Windows.exe" })
     {
-        const auto checker = w.makeChecker();
-        OpenEditor editor (*checker);
-        CHECK (pumpUntil ([&] { return checker->getNotice().has_value(); }));
-        CHECK (checker->getNotice()->link == "https://anymeansaudio.com/creme");
-        CHECK (checker->openLink());
-        CHECK (w.opened->size() == 1 && w.opened->front() == "https://anymeansaudio.com/creme");
+        World w;
+        w.fetcher->push (storeReply ("2.0.0", elsewhere, "https://dl.anymeansaudio.com/Creme-2.0.0-macOS.pkg",
+                                     "https://anymeansaudio.com/creme"));
+
+        {
+            const auto checker = w.makeChecker();
+            OpenEditor editor (*checker);
+            CHECK (pumpUntil ([&] { return checker->getNotice().has_value(); }));
+            CHECK (checker->getNotice()->text == builtText ("2.0.0"));
+            CHECK_MSG (checker->getNotice()->link.isEmpty(), elsewhere);
+            CHECK (! checker->openLink());
+            CHECK (w.opened->empty());
+        }
+
+        CHECK (w.stored ("updateVersion") == "2.0.0");
+        CHECK (w.stored ("updateDownloadUrl").isEmpty());
+        CHECK (w.stored ("updateNotesUrl").isEmpty());          // never written
     }
 
-    CHECK (w.stored ("updateDownloadUrl").isEmpty());
-    CHECK (w.stored ("updateNotesUrl") == "https://anymeansaudio.com/creme");
-
-    // Links to elsewhere written into the settings file (by an older Crème, or by hand) are checked
+    // Links to elsewhere written into the settings file (by hand, or by anything else) are checked
     // again when read back: one that goes elsewhere is neither shown nor opened.
-    const auto writeLinks = [&] (const char* download, const char* notes)
+    World w;
+
+    for (const auto* download : { "https://evil.example.com/Creme-9.0.0-Windows.exe", "https://anymeansaudio.com.evil.com/Creme.exe",
+                                  "https://github.com/anymeansai/Creme-plug-in/releases/download/v9.0.0/Creme.exe" })
+    {
+        {
+            juce::PropertiesFile file (w.settingsFile(), creme::settings::fileOptions());
+            file.setValue ("updateVersion", "9.0.0");
+            file.setValue ("updateDownloadUrl", download);
+            CHECK (file.save());
+        }
+
+        const auto checker = w.makeChecker();
+        OpenEditor editor (*checker);
+        CHECK (checker->getNotice().has_value() && checker->getNotice()->version == "9.0.0");
+        CHECK_MSG (checker->getNotice()->link.isEmpty(), download);
+        CHECK (! checker->openLink());
+        CHECK (w.opened->empty());
+    }
+}
+
+CREME_TEST (updateOldSettingsNotesLinkIsIgnored)
+{
+    // A settings file from an earlier build, which kept the product page as "updateNotesUrl" and
+    // opened it when there was no installer: the page is not read, so there is no link, no Download
+    // button, and Download opens nothing.
+    World w;
+
+    const auto writeOld = [&] (const char* download)
     {
         juce::PropertiesFile file (w.settingsFile(), creme::settings::fileOptions());
         file.setValue ("updateVersion", "9.0.0");
+        file.setValue ("updateProduct", juce::String::fromUTF8 ("Cr\xc3\xa8me"));
         file.setValue ("updateDownloadUrl", download);
-        file.setValue ("updateNotesUrl", notes);
+        file.setValue ("updateNotesUrl", "https://anymeansaudio.com/creme");
         CHECK (file.save());
     };
 
-    w.opened->clear();
-    writeLinks ("https://evil.example.com/Creme-9.0.0-Windows.exe", "https://anymeansaudio.com/creme");
-
+    for (const auto* noInstaller : { "", "javascript:alert(1)", "https://github.com/anymeansai/Creme-plug-in/releases" })
     {
+        writeOld (noInstaller);
+
         const auto checker = w.makeChecker();
         OpenEditor editor (*checker);
         CHECK (checker->getNotice().has_value() && checker->getNotice()->version == "9.0.0");
-        CHECK (checker->getNotice()->link == "https://anymeansaudio.com/creme");
-        CHECK (checker->openLink());
-        CHECK (w.opened->size() == 1 && w.opened->front() == "https://anymeansaudio.com/creme");
+        CHECK (checker->getNotice()->text == builtText ("9.0.0"));
+        CHECK_MSG (checker->getNotice()->link.isEmpty(), "installer: " << noInstaller);
+        CHECK (! checker->openLink());
+        CHECK (w.opened->empty());
     }
 
-    w.opened->clear();
-    writeLinks ("https://anymeansaudio.com.evil.com/Creme.exe", "https://github.com/anymeansai/Creme-plug-in/releases");
+    // With an installer beside it, Download opens the installer, as it would without the page.
+    writeOld ("https://downloads.anymeansaudio.com/Creme-9.0.0-Windows.exe");
 
     {
         const auto checker = w.makeChecker();
         OpenEditor editor (*checker);
-        CHECK (checker->getNotice().has_value() && checker->getNotice()->version == "9.0.0");
+        CHECK (checker->getNotice().has_value());
+        CHECK (checker->getNotice()->link == "https://downloads.anymeansaudio.com/Creme-9.0.0-Windows.exe");
+        CHECK (checker->openLink());
+        CHECK (w.opened->size() == 1 && w.opened->front() == "https://downloads.anymeansaudio.com/Creme-9.0.0-Windows.exe");
+    }
+
+    // The next reply from the store replaces the release; the old key is left alone, and still unread.
+    w.opened->clear();
+    w.advance (dayMs);
+    w.fetcher->push (storeReply ("9.0.1", "null", "null"));
+
+    {
+        const auto checker = w.makeChecker();
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return checker->getNotice().has_value() && checker->getNotice()->version == "9.0.1"; }));
         CHECK (checker->getNotice()->link.isEmpty());
         CHECK (! checker->openLink());
         CHECK (w.opened->empty());
+    }
+
+    CHECK (w.stored ("updateDownloadUrl").isEmpty());
+}
+
+//==============================================================================
+CREME_TEST (updateLiveStoreReplyForCreme)
+{
+    const auto makeBuild = [] (World& w, const char* version, Platform platform)
+    {
+        auto o = w.options (platform);
+        o.currentVersion = version;
+        return w.makeChecker (o);
+    };
+
+    // Today's reply (0.1.0), to a build of 0.1.0: nothing to show, and nothing is.
+    {
+        World w;
+        w.fetcher->push (replyWith (200, juce::String::fromUTF8 (liveCremeReplyBytes)));
+        const auto checker = makeBuild (w, liveStoreVersion, Platform::windows);
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return w.fetcher->numRequests() == 1 && ! checker->isChecking(); }));
+        settle();
+        CHECK (! checker->getNotice().has_value());
+        CHECK (editor.probe.calls == 0);
+        CHECK (w.stored ("updateVersion") == liveStoreVersion);    // known, and not newer
+    }
+
+    // Nor to this build, whatever its version (it is at least the one the store names).
+    {
+        CHECK (parseVersion (CREME_VERSION_STRING).has_value());
+        CHECK (! isNewer (liveStoreVersion, CREME_VERSION_STRING));
+
+        World w;
+        w.fetcher->push (replyWith (200, juce::String::fromUTF8 (liveCremeReplyBytes)));
+        const auto checker = makeBuild (w, CREME_VERSION_STRING, thisPlatform());
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return w.fetcher->numRequests() == 1 && ! checker->isChecking(); }));
+        settle();
+        CHECK (! checker->getNotice().has_value());
+    }
+
+    // 0.2.0 with its installers, to a build of 0.1.0: "Crème 0.2.0 is available", the accent intact,
+    // and Download opens this platform's installer.
+    for (const auto& [platform, installer] : { std::pair (Platform::windows, liveWindowsInstaller),
+                                               std::pair (Platform::macOS, liveMacInstaller) })
+    {
+        World w;
+        w.fetcher->push (liveCremeReply ("\"0.2.0\"", liveWindowsInstaller, liveMacInstaller));
+        const auto checker = makeBuild (w, liveStoreVersion, platform);
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return checker->getNotice().has_value(); }));
+
+        const auto notice = *checker->getNotice();
+        CHECK (notice.version == "0.2.0");
+        CHECK (notice.product == juce::String::fromUTF8 ("Cr\xc3\xa8me"));
+        CHECK (notice.text == juce::String::fromUTF8 ("Cr\xc3\xa8me 0.2.0 is available"));
+        CHECK (notice.text.toRawUTF8() == std::string ("Cr\xc3\xa8me 0.2.0 is available"));
+        CHECK (notice.message.isEmpty());
+        CHECK (notice.link == juce::String (installer).unquoted());
+
+        CHECK (checker->openLink());
+        CHECK (w.opened->size() == 1 && w.opened->front() == juce::String (installer).unquoted());
+
+        // Kept as it came, the accent too, for the next window.
+        CHECK (w.stored ("updateProduct") == juce::String::fromUTF8 ("Cr\xc3\xa8me"));
+        const auto again = makeBuild (w, liveStoreVersion, platform);
+        OpenEditor another (*again);
+        CHECK (again->getNotice().has_value() && again->getNotice()->text == notice.text);
+    }
+
+    // 0.2.0 announced before its installers are up (null, as today): the notice, without a link.
+    {
+        World w;
+        w.fetcher->push (liveCremeReply ("\"0.2.0\""));
+        const auto checker = makeBuild (w, liveStoreVersion, Platform::macOS);
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return checker->getNotice().has_value(); }));
+        CHECK (checker->getNotice()->text == juce::String::fromUTF8 ("Cr\xc3\xa8me 0.2.0 is available"));
+        CHECK (checker->getNotice()->link.isEmpty());
+        CHECK (! checker->openLink());
+        CHECK (w.opened->empty());
+    }
+
+    // 0.2.0 with both installers, to a build for a system the store has none for (Linux): the notice,
+    // without a link. The Windows installer is never offered in its place.
+    {
+        World w;
+        w.fetcher->push (liveCremeReply ("\"0.2.0\"", liveWindowsInstaller, liveMacInstaller));
+        const auto checker = makeBuild (w, liveStoreVersion, Platform::other);
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return checker->getNotice().has_value(); }));
+        CHECK (checker->getNotice()->text == juce::String::fromUTF8 ("Cr\xc3\xa8me 0.2.0 is available"));
+        CHECK (checker->getNotice()->link.isEmpty());
+        CHECK (w.stored ("updateDownloadUrl").isEmpty());
+        CHECK (! checker->openLink());
+        CHECK (w.opened->empty());
+    }
+
+    // A message of "" (a KV override can send one): the notice's own text.
+    {
+        World w;
+        w.fetcher->push (liveCremeReply ("\"0.2.0\"", liveWindowsInstaller, liveMacInstaller, "\"\""));
+        const auto checker = makeBuild (w, liveStoreVersion, Platform::windows);
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return checker->getNotice().has_value(); }));
+        CHECK (checker->getNotice()->message.isEmpty());
+        CHECK (checker->getNotice()->text == juce::String::fromUTF8 ("Cr\xc3\xa8me 0.2.0 is available"));
+    }
+
+    // Not released (null): nothing, and nothing kept.
+    {
+        World w;
+        w.fetcher->push (liveCremeReply ("null"));
+        const auto checker = makeBuild (w, liveStoreVersion, Platform::windows);
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return w.fetcher->numRequests() == 1 && ! checker->isChecking(); }));
+        settle();
+        CHECK (! checker->getNotice().has_value());
+        CHECK (w.stored ("updateVersion").isEmpty());
+    }
+
+    // The store's 404 for a product it does not know: ignored, as every failure is. Nothing is shown
+    // or kept, and what was known before stays.
+    {
+        World w;
+        w.fetcher->push (liveUnknownProductReply());
+        const auto checker = makeBuild (w, liveStoreVersion, Platform::windows);
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return w.fetcher->numRequests() == 1 && ! checker->isChecking(); }));
+        settle();
+        CHECK (! checker->getNotice().has_value());
+        CHECK (w.stored ("updateVersion").isEmpty());
+        CHECK (w.stored ("updateLastCheck").isNotEmpty());      // and not asked again today
+    }
+
+    {
+        World w;
+        w.fetcher->push (liveCremeReply ("\"0.2.0\"", liveWindowsInstaller, liveMacInstaller));
+
+        {
+            const auto checker = makeBuild (w, liveStoreVersion, Platform::windows);
+            OpenEditor editor (*checker);
+            CHECK (pumpUntil ([&] { return checker->getNotice().has_value(); }));
+        }
+
+        w.advance (dayMs);
+        w.fetcher->push (liveUnknownProductReply());
+        const auto checker = makeBuild (w, liveStoreVersion, Platform::windows);
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return w.fetcher->numRequests() == 2 && ! checker->isChecking(); }));
+        settle();
+        CHECK (checker->getNotice().has_value() && checker->getNotice()->version == "0.2.0");
+        CHECK (checker->getNotice()->link == juce::String (liveWindowsInstaller).unquoted());
     }
 }
 

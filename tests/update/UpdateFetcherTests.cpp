@@ -14,6 +14,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <functional>
+#include <string>
 #include <thread>
 
 using namespace updatetest;
@@ -181,6 +182,29 @@ CREME_TEST (updateFetcherSendsAPlainGetAndReadsTheReply)
     CHECK (! request.containsIgnoreCase ("Cookie:"));
     CHECK (! request.containsIgnoreCase ("Content-Length:"));
     CHECK (! request.containsIgnoreCase ("Authorization:"));
+}
+
+CREME_TEST (updateFetcherReadsTheLiveStoresBytes)
+{
+    // The live store's reply for Crème, byte for byte (Content-Type: application/json, no charset,
+    // "Crème" in raw UTF-8): read as UTF-8, the accent comes through whole.
+    noProxy();
+    const auto body = juce::String::fromUTF8 (liveCremeReplyBytes);
+    TestServer server (TestServer::Mode::reply, body);
+    CHECK (server.ok);
+
+    const auto response = makeHttpFetcher()->get (versionRequestUrl (server.url ({}), "prod_Ve87zT8mss1owN"), 5000);
+
+    CHECK (response.reached);
+    CHECK (response.status == 200);
+    CHECK (response.body == body);
+    CHECK (std::string (response.body.toRawUTF8()) == liveCremeReplyBytes);
+
+    const auto answer = interpretVersionReply (response, Platform::windows);
+    CHECK (answer.kind == Answer::Kind::release);
+    CHECK (answer.release.product == juce::String::fromUTF8 ("Cr\xc3\xa8me"));
+    CHECK (answer.release.version == liveStoreVersion);
+    CHECK (answer.release.downloadUrl.isEmpty());
 }
 
 CREME_TEST (updateFetcherGivesUpOnHugeSlowAndSilentReplies)

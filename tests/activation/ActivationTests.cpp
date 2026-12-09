@@ -4,6 +4,8 @@
 
 #include "Support.h"
 
+#include "licensing/StoreProtocol.h"
+
 using namespace activationtest;
 
 namespace
@@ -204,6 +206,7 @@ CREME_TEST (activationFailuresLeaveItLockedAndCanBeRetried)
     {
         { failureReply (403, "invalid_key", invalidKeyText()), Outcome::rejected },
         { failureReply (403, "wrong_product", wrongProductText()), Outcome::rejected },
+        { failureReply (409, "activation_limit", limitTextOneMachine()), Outcome::limitReached },
         { failureReply (409, "activation_limit", limitText()), Outcome::limitReached },
         { failureReply (400, "bad_request", "Bad request"), Outcome::serverError },
         { rawReply (500, "Internal Server Error"), Outcome::serverError },
@@ -464,8 +467,11 @@ CREME_TEST (activationTheDefaultsAreTheStores)
     // Only looked at, never used: no file is read and nothing is sent.
     const auto options = Activation::defaultOptions();
 
-    CHECK (options.serverBaseUrl == "https://anymeans-store.selfiat-marketing.workers.dev");
+    // The store's one address, for activating and deactivating alike.
+    CHECK (options.serverBaseUrl == "https://store.anymeansaudio.com");
     CHECK (options.serverBaseUrl.startsWith ("https://"));
+    CHECK (options.serverBaseUrl + activatePath == "https://store.anymeansaudio.com/api/activate");
+    CHECK (options.serverBaseUrl + deactivatePath == "https://store.anymeansaudio.com/api/deactivate");
     CHECK (options.terms.productId == "prod_Ve87zT8mss1owN");
     CHECK (juce::String::toHexString (options.terms.publicKey.data(), 32, 0)
            == "7acdbd078095b8d36a9c91dfaa2166c820fbb382bc71d8659bfd1153231e2307");

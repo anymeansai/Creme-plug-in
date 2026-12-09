@@ -74,7 +74,8 @@
 //   creme-<look>-update-message.png        the store's own message instead
 //   creme-<look>-update-long.png           a long product name and version,
 //   creme-<look>-update-long-message.png   and a long message from the store: cut short
-//   creme-<look>-update-no-link.png        no safe link in the reply: no DOWNLOAD
+//   creme-<look>-update-no-link.png        no installer for this platform (null, as the store sends
+//                                          today; its product page is never used instead): no DOWNLOAD
 //   creme-<look>-update-hover.png          the pointer on DOWNLOAD
 //   creme-<look>-update-focus.png          DOWNLOAD with the keyboard focus, then the cross with it
 //   creme-<look>-update-focus-dismiss.png
@@ -352,6 +353,12 @@ struct StandInSigner
     std::uint8_t secretKey[64] {};
 };
 
+/** The store's 409 text, word for word: one machine per key, so "another machine". It names the
+    support address itself, so the panel shows it as it is.
+*/
+const char* const storeLimitText = "This key is already active on another machine. Deactivate it there first "
+                                   "(or write to support@anymeansaudio.com).";
+
 //==============================================================================
 /** Stands in for the store's version endpoint: answers with the reply it was given. */
 class StandInVersionServer final : public creme::update::Fetcher
@@ -366,20 +373,23 @@ private:
     const creme::update::Response reply;
 };
 
-/** The store's reply to GET /api/version, with these fields (null where empty, except the message). */
+/** The store's reply to GET /api/version, with these fields (null where empty), in the store's
+    shape: with the installers on AnyMeans's download hosts, or without them (null, as for Crème
+    today). The product page is always there, as the store sends it; the plug-in never opens it.
+*/
 creme::update::Response versionReply (const juce::String& latestVersion, const juce::String& message = {},
                                       const juce::String& product = juce::String::fromUTF8 ("Cr\xc3\xa8me"),
-                                      bool safeLinks = true)
+                                      bool withInstallers = true)
 {
     auto* body = new juce::DynamicObject();
     body->setProperty ("ok", true);
     body->setProperty ("product", product);
     body->setProperty ("latestVersion", latestVersion);
-    body->setProperty ("downloadUrl", safeLinks ? "https://downloads.anymeansaudio.com/Creme-" + latestVersion + "-Windows.exe"
-                                                : juce::String ("http://downloads.anymeansaudio.com/Creme.exe"));
-    body->setProperty ("downloadUrlMac", safeLinks ? "https://dl.anymeansaudio.com/Creme-" + latestVersion + "-macOS.pkg"
-                                                   : juce::String ("javascript:alert(1)"));
-    body->setProperty ("notesUrl", safeLinks ? juce::var ("https://anymeansaudio.com/creme") : juce::var());
+    body->setProperty ("downloadUrl", withInstallers ? juce::var ("https://downloads.anymeansaudio.com/Creme-" + latestVersion + "-Windows.exe")
+                                                     : juce::var());
+    body->setProperty ("downloadUrlMac", withInstallers ? juce::var ("https://dl.anymeansaudio.com/Creme-" + latestVersion + "-macOS.pkg")
+                                                        : juce::var());
+    body->setProperty ("notesUrl", "https://anymeansaudio.com/creme");
     body->setProperty ("message", message.isNotEmpty() ? juce::var (message) : juce::var());
 
     creme::update::Response reply;
@@ -803,7 +813,7 @@ int main (int argc, char* argv[])
                     askAndWait (*window, failure (403, "wrong_product", "That license key is for a different AnyMeans plug-in."));
                     saveWindow (*window, base + "-activate-rejected", pixelScale);
 
-                    askAndWait (*window, failure (409, "activation_limit", "This license key is already active on 2 computers."));
+                    askAndWait (*window, failure (409, "activation_limit", storeLimitText));
                     saveWindow (*window, base + "-activate-limit", pixelScale);
 
                     askAndWait (*window, storeReply (500, "Internal Server Error"));
@@ -844,7 +854,7 @@ int main (int argc, char* argv[])
                     field->insertTextAtCaret (key);
 
                 pump (50);
-                askAndWait (*window, failure (409, "activation_limit", "This license key is already active on 2 computers."));
+                askAndWait (*window, failure (409, "activation_limit", storeLimitText));
                 saveWindow (*window, base + "-activate-limit-75", 1.0f);
             }
 
@@ -931,6 +941,7 @@ int main (int argc, char* argv[])
             o.productId = creme::licensing::config::productId;
             o.productName = juce::String::fromUTF8 ("Cr\xc3\xa8me");
             o.currentVersion = CREME_VERSION_STRING;
+            o.platform = upd::Platform::windows;    // a system the store has an installer for, wherever this runs
             o.delayMs = 1;
             o.openLink = [] (const juce::String&) { return true; };     // never the browser from here
             return std::make_shared<upd::UpdateChecker> (o);
@@ -994,7 +1005,8 @@ int main (int argc, char* argv[])
                     ok = false;
                 }
 
-                if (auto* download = dynamic_cast<juce::Button*> (findComponentWithId (*window, creme::ui::UpdateNotice::downloadButtonId)))
+                if (auto* download = dynamic_cast<juce::Button*> (findComponentWithId (*window, creme::ui::UpdateNotice::downloadButtonId));
+                    download != nullptr && download->isVisible())
                 {
                     download->setState (juce::Button::buttonOver);
                     saveWindow (*window, base + "-hover", pixelScale);
@@ -1103,6 +1115,14 @@ int main (int argc, char* argv[])
             {
                 auto window = openWindow (makeChecker (versionReply ("2.0.0", {}, juce::String::fromUTF8 ("Cr\xc3\xa8me"), false)), i);
                 saveWindow (*window, base + "-no-link", pixelScale);
+
+                auto* download = findComponentWithId (*window, creme::ui::UpdateNotice::downloadButtonId);
+
+                if (! notice (*window)->isVisible() || download == nullptr || download->isVisible())
+                {
+                    std::cerr << "The notice without an installer is not shown, or shows DOWNLOAD" << std::endl;
+                    ok = false;
+                }
             }
 
             // Locked, waiting for a licence key: the notice is under the key panel.

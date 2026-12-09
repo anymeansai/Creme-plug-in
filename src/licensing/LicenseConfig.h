@@ -7,8 +7,10 @@
 namespace creme::licensing::config
 {
 
-/** The AnyMeans store (a Cloudflare Worker). HTTPS, with the certificate checked. */
-inline constexpr const char* serverBaseUrl = "https://anymeans-store.selfiat-marketing.workers.dev";
+/** The AnyMeans store, for every call to it: /api/activate, /api/deactivate and /api/version.
+    HTTPS, with the certificate checked.
+*/
+inline constexpr const char* serverBaseUrl = "https://store.anymeansaudio.com";
 
 /** The only site the update notice's Download button opens (update/UpdateProtocol.h, isSafeUrl):
     AnyMeans's own, officialDomain or any subdomain of it (dl.anymeansaudio.com, ...). A link from

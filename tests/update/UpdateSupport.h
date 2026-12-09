@@ -12,6 +12,7 @@
 #include <atomic>
 #include <deque>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace updatetest
@@ -68,6 +69,52 @@ inline Response storeReply (const juce::String& latestVersion,
 
     return replyWith (200, juce::JSON::toString (juce::var (body), true));
 }
+
+//==============================================================================
+/** The live store's reply for Crème, byte for byte as its Worker writes it (handleVersion, in
+    anymeans-store): JSON.stringify's compact form, the keys in this order, "Crème" in raw UTF-8 (not
+    escaped), latestVersion "0.1.0", no installers (null: the Worker's DOWNLOAD_URL_CREME and
+    DOWNLOAD_URL_CREME_MAC not set; whether the live store has them set could not be checked from
+    here), the product page, and no message.
+*/
+inline const char* const liveCremeReplyBytes =
+    "{\"ok\":true,\"product\":\"Cr\xc3\xa8me\",\"latestVersion\":\"0.1.0\",\"downloadUrl\":null,\"downloadUrlMac\":null,"
+    "\"notesUrl\":\"https://anymeansaudio.com/creme\",\"message\":null}";
+
+/** The same reply with other values, written as the Worker writes it. Each argument is the field's
+    JSON as it is sent: "null", or a quoted string ("\"0.2.0\"").
+*/
+inline juce::String liveCremeBody (const char* latestVersion = "\"0.1.0\"", const char* downloadUrl = "null",
+                                   const char* downloadUrlMac = "null", const char* message = "null")
+{
+    const auto bytes = std::string ("{\"ok\":true,\"product\":\"Cr\xc3\xa8me\",\"latestVersion\":") + latestVersion
+                       + ",\"downloadUrl\":" + downloadUrl + ",\"downloadUrlMac\":" + downloadUrlMac
+                       + ",\"notesUrl\":\"https://anymeansaudio.com/creme\",\"message\":" + message + "}";
+
+    return juce::String::fromUTF8 (bytes.data(), static_cast<int> (bytes.size()));
+}
+
+/** 200 with a body of the live store's shape (see liveCremeBody). */
+inline Response liveCremeReply (const char* latestVersion = "\"0.1.0\"", const char* downloadUrl = "null",
+                                const char* downloadUrlMac = "null", const char* message = "null")
+{
+    return replyWith (200, liveCremeBody (latestVersion, downloadUrl, downloadUrlMac, message));
+}
+
+/** The installers a 0.2.0 release would have, on AnyMeans's download hosts, as JSON strings. */
+inline const char* const liveWindowsInstaller = "\"https://downloads.anymeansaudio.com/Creme-0.2.0-Windows.exe\"";
+inline const char* const liveMacInstaller = "\"https://dl.anymeansaudio.com/Creme-0.2.0-macOS.pkg\"";
+
+/** The live store's reply to a product it does not know: 404, word for word. */
+inline Response liveUnknownProductReply()
+{
+    return replyWith (404, R"({"ok":false,"code":"unknown_product","error":"Unknown product"})");
+}
+
+/** The version the live store names for Crème today, the build users have. Tests that need a build
+    of that version say so in their options; this build's own version is CREME_VERSION_STRING.
+*/
+inline const char* const liveStoreVersion = "0.1.0";
 
 //==============================================================================
 /** Answers each request with the next reply in its queue (offline once it is empty), and keeps what

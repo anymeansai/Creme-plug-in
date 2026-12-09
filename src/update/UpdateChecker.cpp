@@ -134,7 +134,7 @@ void UpdateChecker::updateNotice()
         n.product = release.product.isNotEmpty() ? release.product : options.productName;
         n.message = release.message;
         n.text = n.message.isNotEmpty() ? n.message : n.product + " " + n.version + " is available";
-        n.link = release.getLink();
+        n.link = release.downloadUrl;     // this platform's installer, or none: no Download button
         shown = n;
     }
 

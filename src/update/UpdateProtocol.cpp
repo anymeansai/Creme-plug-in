@@ -280,9 +280,8 @@ Answer interpretVersionReply (const Response& response, Platform platform)
     const auto message = optionalString (*object, "message");
     const auto download = optionalString (*object, "downloadUrl");
     const auto downloadMac = optionalString (*object, "downloadUrlMac");
-    const auto notes = optionalString (*object, "notesUrl");
 
-    for (const auto* field : { &product, &message, &download, &downloadMac, &notes })
+    for (const auto* field : { &product, &message, &download, &downloadMac })
         if (field->wrongType)
             return failed;
 
@@ -293,14 +292,18 @@ Answer interpretVersionReply (const Response& response, Platform platform)
     if (latest.isVoid() || ! parseVersion (latest.toString()).has_value())
         return answer;
 
-    const auto& link = platform == Platform::macOS ? downloadMac : download;
+    // This platform's installer, and nothing in its place: no link, no Download button. downloadUrl
+    // is the Windows installer, so a build for any other system (Linux) has none.
+    const Field none;
+    const auto& link = platform == Platform::macOS ? downloadMac
+                     : platform == Platform::windows ? download
+                     : none;
 
     answer.kind = Answer::Kind::release;
     answer.release.version = latest.toString().trim();
     answer.release.product = oneLine (product.text, maximumProductLength);
     answer.release.message = oneLine (message.text, maximumMessageLength);
     answer.release.downloadUrl = isSafeUrl (link.text) ? link.text : juce::String();
-    answer.release.notesUrl = isSafeUrl (notes.text) ? notes.text : juce::String();
     return answer;
 }
 

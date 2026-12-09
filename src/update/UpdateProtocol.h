@@ -29,22 +29,22 @@ enum class Platform { macOS, windows, other };     // (not "linux": a macro on s
 
 Platform thisPlatform() noexcept;
 
-/** The newest release, as the store describes it, made safe to show and to open. */
+/** The newest release, as the store describes it, made safe to show and to open.
+
+    downloadUrl is the only link the notice ever opens: without it, there is no Download button.
+    (The store's "notesUrl", the product's page, is never opened, kept or shown.)
+*/
 struct Release
 {
     juce::String version;       // "0.10.2": a version (see parseVersion)
     juce::String product;       // the store's name for it, one line, or empty
     juce::String message;       // the store's own text for the notice, one line, or empty
-    juce::String downloadUrl;   // this platform's download, if it passes isSafeUrl(), or empty
-    juce::String notesUrl;      // the release's page, if it passes isSafeUrl(), or empty
-
-    /** What the Download button opens: the download, else the page, else nothing. */
-    juce::String getLink() const        { return downloadUrl.isNotEmpty() ? downloadUrl : notesUrl; }
+    juce::String downloadUrl;   // this platform's installer, if it passes isSafeUrl(), or empty
 
     bool operator== (const Release& other) const noexcept
     {
         return version == other.version && product == other.product && message == other.message
-            && downloadUrl == other.downloadUrl && notesUrl == other.notesUrl;
+            && downloadUrl == other.downloadUrl;
     }
 
     bool operator!= (const Release& other) const noexcept   { return ! operator== (other); }
@@ -71,8 +71,10 @@ struct Answer
 
     It must be a 200 with a JSON object of at most maximumReplyBytes, nested no deeper than a few levels,
     with "ok": true and "latestVersion" present. "latestVersion" must be null or a version; "product",
-    "message" and the three links may be missing or null, and otherwise must be strings. A link that is
-    a string but not a safe one (see isSafeUrl) is left out, as if it were missing.
+    "message" and the two download links may be missing or null, and otherwise must be strings. Of the
+    links, only this platform's is kept (downloadUrlMac on a Mac, downloadUrl, the Windows installer, on
+    Windows; a build for any other system has none), and only if it is a safe one (see isSafeUrl):
+    otherwise there is none, and so no Download button. "notesUrl", like any other field, is not read.
 */
 Answer interpretVersionReply (const Response&, Platform = thisPlatform());
 

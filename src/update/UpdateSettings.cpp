@@ -13,7 +13,6 @@ namespace
     constexpr const char* productKey   = "updateProduct";
     constexpr const char* messageKey   = "updateMessage";
     constexpr const char* downloadKey  = "updateDownloadUrl";
-    constexpr const char* notesKey     = "updateNotesUrl";
     constexpr const char* dismissedKey = "updateDismissed";
 
     constexpr int maximumStoredVersionLength = 40;
@@ -80,7 +79,6 @@ UpdateState UpdateSettings::read()
         state.release.product = oneLine (file->getValue (productKey), maximumProductLength);
         state.release.message = oneLine (file->getValue (messageKey), maximumMessageLength);
         state.release.downloadUrl = safeUrl (file->getValue (downloadKey).trim());
-        state.release.notesUrl = safeUrl (file->getValue (notesKey).trim());
     }
 
     state.dismissed = oneLine (file->getValue (dismissedKey), maximumStoredVersionLength);
@@ -103,7 +101,6 @@ void UpdateSettings::setRelease (const Release& release)
     file->setValue (productKey, known ? release.product : juce::String());
     file->setValue (messageKey, known ? release.message : juce::String());
     file->setValue (downloadKey, known ? release.downloadUrl : juce::String());
-    file->setValue (notesKey, known ? release.notesUrl : juce::String());
     save();
 }
 

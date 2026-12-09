@@ -133,7 +133,7 @@ inline Reply activatedReply (const juce::String& key, const juce::String& machin
     }
 
     body->setProperty ("activationsUsed", 1);
-    body->setProperty ("maxActivations", 2);
+    body->setProperty ("maxActivations", 1);        // one machine per key
     body->setProperty ("alreadyActive", alreadyActive);
 
     Reply reply;
@@ -164,7 +164,7 @@ inline Reply deactivatedReply()
     Reply reply;
     reply.reached = true;
     reply.status = 200;
-    reply.body = R"({"ok":true,"activationsUsed":0,"maxActivations":2})";
+    reply.body = R"({"ok":true,"activationsUsed":0,"maxActivations":1})";
     return reply;
 }
 
@@ -184,6 +184,11 @@ inline Reply offlineReply()     { return {}; }
 inline juce::String invalidKeyText()    { return juce::String::fromUTF8 ("That license key isn\xe2\x80\x99t valid \xe2\x80\x94 check for typos and try again."); }
 inline juce::String unknownKeyText()    { return invalidKeyText(); }
 inline juce::String wrongProductText()  { return "That key is for a different AnyMeans Audio plug-in."; }
+
+// The 409 when the key's machines are all in use. One machine per key is the rule (every product,
+// every key, since 18 Nov 2026), and with a limit of one the store says "another machine":
+inline juce::String limitTextOneMachine() { return "This key is already active on another machine. Deactivate it there first (or write to support@anymeansaudio.com)."; }
+// The store's text for a limit above one, which it sent when the limit was two: still shown as it is.
 inline juce::String limitText()         { return "This key is already active on 2 machines. Deactivate it there first (or write to support@anymeansaudio.com)."; }
 inline juce::String limitTextWithoutAdvice() { return "This key is already active on 2 machines."; }
 

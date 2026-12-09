@@ -2,6 +2,8 @@
 
 A top-end plug-in (VST3, and Audio Unit on macOS) for a smooth, silky, "creamy" top on a mix, a master, a vocal or drums.
 
+Crème is made by AnyMeans Audio and is free. Downloads, the store and support are at [anymeansaudio.com](https://anymeansaudio.com). It is proprietary software: see [LICENSE](LICENSE) and **Licence** below.
+
 Crème does the classic parallel "crushed top" trick inside one plug-in, on any track or straight on the master bus: there is no parallel bus to set up. It takes the top of the track (the **Range**, 4–16 kHz to start with), crushes its spiky peaks like a very fast limiter, and blends that smooth copy under the original. The top gets fuller and silkier without getting harsher, and the transients of the original stay as they were, where simply boosting the top with an EQ tends to sound thin, harsh or noisy.
 
 Done by hand, with an EQ and a limiter on a parallel bus, the trick brings problems of its own: the filtered copy can cancel against the original where the two meet, the limiter can alias, and linear-phase filters ring before the transients. Crème is built to avoid them: what it blends in is built from what a smooth minimum-phase shelf or band adds, so it lines up with the original instead of cancelling against it, and nothing rings ahead of a hit; anything it generates is kept free of aliasing; and it adds no latency. (See **How it works**.)
@@ -27,14 +29,14 @@ Knobs: drag to turn, hold Shift for fine adjustment, double-click to reset, doub
 
 Crème needs a licence key: it is in your purchase email. (Only a build made with `-DCREME_REQUIRE_ACTIVATION=ON` asks for it, as release builds will be; the default build, for testing, does not.)
 
-- **Activating.** Until this computer is activated, Crème passes the audio through untouched and shows the key panel instead of its controls. Type or paste the key (`XXXXX-XXXXX-XXXXX-XXXXX`; spaces, dashes and lower case make no difference) and click **Activate** or press Return. This needs an internet connection once; after that Crème works offline and never asks again on this computer. A key works on 2 computers. If something goes wrong, the panel says what, and you can always try again.
+- **Activating.** Until this computer is activated, Crème passes the audio through untouched and shows the key panel instead of its controls. Type or paste the key (`XXXXX-XXXXX-XXXXX-XXXXX`; spaces, dashes and lower case make no difference) and click **Activate** or press Return. This needs an internet connection once; after that Crème works offline and never asks again on this computer. A key works on one computer at a time. If something goes wrong, the panel says what, and you can always try again.
 - **Moving to a new computer.** On the old one, choose **Deactivate this computer…** in the settings (gear) menu and confirm: the key is freed, and Crème locks there. Then activate the new one. If the old computer is gone or the store cannot be reached, write to support@anymeansaudio.com.
-- **What is sent.** Activating sends your key, an anonymous ID for this computer (a SHA-256 hash; the computer's own ID never leaves it) and Crème's product ID to the AnyMeans store over HTTPS. Deactivating sends the key and the ID. Nothing else is sent for the licence, ever; while Crème is simply in use, only the daily update check, which sends the product ID alone (see **Updates**).
+- **What is sent.** Activating sends your key, an anonymous ID for this computer (a SHA-256 hash; the computer's own ID never leaves it) and Crème's product ID to the AnyMeans Audio store (store.anymeansaudio.com) over HTTPS. Deactivating sends the key and the ID. Nothing else is sent for the licence, ever; while Crème is simply in use, only the daily update check, which sends the product ID alone (see **Updates**).
 - **What is kept.** The licence the store signs is kept with your user settings (`~/Library/Application Support/Anymeans/Creme.activation` on a Mac), never in a DAW project, and is checked offline every time Crème loads: its Ed25519 signature, with the store's public key, and that it names Crème, your key and this computer. The check uses [Monocypher](third_party/monocypher/LICENCE.md) (BSD-2-Clause or CC0); the code is in `src/licensing/`.
 
 ## Updates
 
-At most once a day, shortly after you open Crème's window, it asks the AnyMeans store in the background whether a newer version is out (never while Crème loads, never on the audio thread). The request carries Crème's product ID and nothing else: no key, no computer ID. If there is a newer version, a small notice at the foot of the window says so, with **Download** (it opens the download in your browser) and **×**, which hides it for good for that version (a later one is shown). Download only ever opens anymeansaudio.com, never another site. If the store cannot be reached, nothing changes. When it last asked and what it found are kept with your user settings (`Creme.settings`). To turn it off, untick **Check for updates** in the settings (gear) menu: then nothing is sent at all.
+At most once a day, shortly after you open Crème's window, it asks the AnyMeans Audio store in the background whether a newer version is out (never while Crème loads, never on the audio thread). The request carries Crème's product ID and nothing else: no key, no computer ID. If there is a newer version, a small notice at the foot of the window says so, with **Download** and **×**, which hides it for good for that version (a later one is shown). **Download** opens the installer for this computer (the Mac one on a Mac, the Windows one on Windows) from anymeansaudio.com in your browser, and nothing else: when the store has no installer for this computer, there is no Download button (it never falls back to a page), and it never opens any other site. If the store cannot be reached, nothing changes. When it last asked and what it found are kept with your user settings (`Creme.settings`). To turn it off, untick **Check for updates** in the settings (gear) menu: then nothing is sent at all.
 
 ## How to use
 
@@ -80,23 +82,25 @@ Mastering engineers get a smooth, "creamy" top end without the harshness of an E
 
 ## Install
 
-Downloads are on the repository's **Releases** page, under **Assets**. Every successful build replaces the release for the current version.
+The official downloads are at [anymeansaudio.com](https://anymeansaudio.com). The **Releases** page of this repository holds the build outputs (every successful build replaces the release for the current version).
+
+Both installers show the End User Licence Agreement, which you must accept, and the privacy policy before they install anything (see **Licence**).
 
 ### macOS: installer
 
-Download `Creme-<version>-macOS.pkg` and open it. It installs the VST3 (`Creme.vst3`) into `/Library/Audio/Plug-Ins/VST3/` and the Audio Unit (`Creme.component`, for Logic Pro, GarageBand and other AU hosts) into `/Library/Audio/Plug-Ins/Components/`. Then rescan plug-ins in your DAW; Logic Pro and GarageBand pick up a new Audio Unit when they are next opened (if Crème does not appear, restart the Mac once).
+Download `Creme-<version>-macOS.pkg` and open it. After the privacy policy (its Read Me page) and the licence agreement, it installs the VST3 (`Creme.vst3`) into `/Library/Audio/Plug-Ins/VST3/` and the Audio Unit (`Creme.component`, for Logic Pro, GarageBand and other AU hosts) into `/Library/Audio/Plug-Ins/Components/`. Then rescan plug-ins in your DAW; Logic Pro and GarageBand pick up a new Audio Unit when they are next opened (if Crème does not appear, restart the Mac once).
 
 When the build has the signing secrets, the installer and both plug-ins are signed with a Developer ID and notarised by Apple, and open with a double-click (the release notes say which). Without them the installer is not notarised, so macOS will not open it with a double-click the first time: either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
 ### Windows: installer
 
-Download `Creme-<version>-Windows-Setup.exe` and run it. It installs `Creme.vst3` into `C:\Program Files\Common Files\VST3\`, where every Windows host looks. Then rescan plug-ins in your DAW. To remove it, use **Settings > Apps > Installed apps > Crème**.
+Download `Creme-<version>-Windows-Setup.exe` and run it. After the licence agreement and the privacy policy, it installs `Creme.vst3` into `C:\Program Files\Common Files\VST3\`, where every Windows host looks, and the licence agreement, the privacy policy and the third-party notices into `C:\Program Files\AnyMeans Audio\Crème\`. Then rescan plug-ins in your DAW. To remove it, use **Settings > Apps > Installed apps > Crème**: that removes all of it.
 
 The installer is not code-signed, so Windows may show "Windows protected your PC" the first time. Click **More info**, then **Run anyway**.
 
 ### Manual install (any system)
 
-Download `Creme-VST3-macOS.zip`, `Creme-VST3-Windows.zip` or `Creme-VST3-Linux.zip`, unzip it, and copy `Creme.vst3` to:
+Download `Creme-VST3-macOS.zip`, `Creme-VST3-Windows.zip` or `Creme-VST3-Linux.zip`, unzip it, and copy `Creme.vst3` to the folder below. Next to the plug-in, each zip holds `EULA.html` (the End User Licence Agreement, which applies to a manual install too), `Privacy Policy.html` and `Third-Party Notices.html`.
 
 | System | Folder |
 | --- | --- |
@@ -153,11 +157,12 @@ ctest --test-dir build -C Release --output-on-failure
 | `src/PluginProcessor.*` | The host-facing plug-in: parameters, state, bypass, latency. |
 | `tests/` | Engine tests. |
 | `reference/` | The design's reference implementation in Python, and the script that writes the test data. |
-| `tools/` | The interface snapshot tool, and the script that validates the installed Audio Unit with auval. |
+| `tools/` | The interface snapshot tool, the script that validates the installed Audio Unit with auval, the macOS signing and notarisation script, and `render-legal.py`, which turns the legal texts into the installers' pages and the documents in the downloads. |
+| `installer/` | The Windows installer (`Creme.iss`, Inno Setup) and the macOS installer's distribution file (`macos/distribution.xml`). |
+| `legal/` | The End User Licence Agreement and the privacy policy, as the installers show them. |
 
-## Licences
+## Licence
 
-- **JUCE 8** is dual-licensed: AGPLv3, or a commercial licence from JUCE. Distributing Crème without publishing its source under the AGPLv3 requires a JUCE licence.
-- The **VST3 SDK** bundled with JUCE is used under its own licence. VST is a trademark of Steinberg Media Technologies GmbH.
-- The **AudioUnitSDK** bundled with JUCE (used by the Audio Unit) is © Apple Inc., under the Apache License 2.0. Audio Units and Logic Pro are trademarks of Apple Inc.
-- The embedded fonts (Space Grotesk, DM Mono) are used under the SIL Open Font License 1.1; see `assets/fonts/OFL-*.txt`.
+Crème is proprietary software, © 2026 AnyMeans Audio, all rights reserved. It is free, and it is licensed, not sold, under the End User Licence Agreement in [LICENSE](LICENSE) (also [legal/EULA.md](legal/EULA.md)). Releases before 0.2.0 keep the terms they were published with. The privacy policy is [legal/PRIVACY.md](legal/PRIVACY.md). Both installers show the two texts exactly as written there, and every download carries them.
+
+The third-party components in Crème (JUCE, the VST3 SDK, the AudioUnitSDK, Monocypher, the fonts, and the libraries that come with JUCE) keep their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

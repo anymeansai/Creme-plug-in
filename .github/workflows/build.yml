@@ -122,8 +122,33 @@ jobs:
           path: pluginval-logs
           if-no-files-found: ignore
 
-      # Developer ID signing and notarisation (SELFIAT LLC). Needs six repository secrets; if
-      # any is missing the step names it and the build carries on unsigned, as before.
+      # The End User Licence Agreement and the privacy policy (legal/), and the third-party notices,
+      # as the installers show them and as files to read: build/legal has EULA.rtf, PRIVACY.rtf (the
+      # Windows installer's pages), EULA.html, PRIVACY.html (the macOS installer's pages) and
+      # THIRD_PARTY_NOTICES.html; build/legal-docs has the copies that go into the zips and the
+      # Windows installer, under the names a customer sees. Not a word is changed (the script checks).
+      - name: Render the legal texts
+        shell: bash
+        run: |
+          py=""
+          for candidate in python3 python; do
+            if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 8))' > /dev/null 2>&1; then
+              py="$candidate"
+              break
+            fi
+          done
+          if [ -z "$py" ]; then echo "::error::No Python 3.8 or later on this runner."; exit 1; fi
+          "$py" tools/render-legal.py build/legal
+          rm -rf build/legal-docs
+          mkdir -p build/legal-docs
+          cp build/legal/EULA.html "build/legal-docs/EULA.html"
+          cp build/legal/PRIVACY.html "build/legal-docs/Privacy Policy.html"
+          cp build/legal/THIRD_PARTY_NOTICES.html "build/legal-docs/Third-Party Notices.html"
+          ls -l build/legal build/legal-docs
+
+      # Developer ID signing and notarisation. Needs six repository secrets; if any is missing the
+      # step names it and the build carries on unsigned, as before. The identities' full names are
+      # read from the certificates (see tools/macos-sign.sh), not written here.
       - name: Set up code signing
         id: signing
         if: runner.os == 'macOS'
@@ -145,6 +170,22 @@ jobs:
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
         run: |
           mkdir -p dist
+          # Every zip holds the plug-in and, next to it, the EULA, the privacy policy and the
+          # third-party notices.
+          top="$PWD"
+          docs="$top/build/legal-docs"
+          documents=("$docs"/*.html)
+          test "${#documents[@]}" -eq 3
+          zip_with_docs() # <bundle> <zip> (macOS): the bundle and the documents at the top of the zip
+          {
+            local stage
+            stage="$RUNNER_TEMP/zip-stage/$(basename "$1")"
+            rm -rf "$stage"
+            mkdir -p "$stage"
+            ditto "$1" "$stage/$(basename "$1")"
+            cp "$docs"/*.html "$stage/"
+            ditto -c -k "$stage" "$2"
+          }
           cd build/Creme_artefacts/Release/VST3
           if [ "$RUNNER_OS" = "macOS" ]; then
             if [ "$SIGNED" = "true" ]; then
@@ -165,17 +206,35 @@ jobs:
               codesign --force --sign - ../AU/Creme.component
             fi
             codesign --verify --strict Creme.vst3
-            ditto -c -k --keepParent Creme.vst3 "$GITHUB_WORKSPACE/dist/Creme-VST3-macOS.zip"
+            zip_with_docs Creme.vst3 "$GITHUB_WORKSPACE/dist/Creme-VST3-macOS.zip"
             cd ../AU
             codesign --verify --strict Creme.component
-            ditto -c -k --keepParent Creme.component "$GITHUB_WORKSPACE/dist/Creme-AU-macOS.zip"
+            zip_with_docs Creme.component "$GITHUB_WORKSPACE/dist/Creme-AU-macOS.zip"
             mkdir -p "$GITHUB_WORKSPACE/meta"
             echo "${SIGNED:-false}" > "$GITHUB_WORKSPACE/meta/macos-signed.txt"
           elif [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "$GITHUB_WORKSPACE/dist/Creme-VST3-Windows.zip" Creme.vst3 > /dev/null
+            (cd "$docs" && 7z a -tzip "$GITHUB_WORKSPACE/dist/Creme-VST3-Windows.zip" ./*.html > /dev/null)
           else
             zip -qry "$GITHUB_WORKSPACE/dist/Creme-VST3-Linux.zip" Creme.vst3
+            (cd "$docs" && zip -q "$GITHUB_WORKSPACE/dist/Creme-VST3-Linux.zip" ./*.html)
           fi
+          # Check that the three documents are at the top of each zip, next to the plug-in.
+          cd "$top"
+          for z in dist/*.zip; do
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              names=$(7z l -slt "$z" | tr -d '\r' | sed -n 's/^Path = //p')
+            else
+              names=$(unzip -Z1 "$z")
+            fi
+            for name in "EULA.html" "Privacy Policy.html" "Third-Party Notices.html"; do
+              if ! grep -qxF "$name" <<< "$names"; then
+                echo "::error::$name is not at the top of $z."
+                exit 1
+              fi
+            done
+            echo "$z: the plug-in, EULA.html, Privacy Policy.html and Third-Party Notices.html"
+          done
 
       - name: Upload plug-in
         uses: actions/upload-artifact@v4
@@ -184,9 +243,12 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
-      # A standard macOS installer that puts the VST3 in /Library/Audio/Plug-Ins/VST3 and the
-      # Audio Unit in /Library/Audio/Plug-Ins/Components.
-      # It is not signed with a Developer ID or notarised, so macOS asks before opening it.
+      # The macOS installer, a product archive (installer/macos/distribution.xml) around a component
+      # package that puts the VST3 in /Library/Audio/Plug-Ins/VST3 and the Audio Unit in
+      # /Library/Audio/Plug-Ins/Components. It shows the privacy policy (its Read Me page) and the End
+      # User Licence Agreement, which the user must agree to. With the signing secrets it is signed with
+      # the Developer ID Installer identity and notarised; without them it is not, and macOS asks
+      # before opening it.
       - name: Build macOS installer
         if: runner.os == 'macOS'
         shell: bash
@@ -199,8 +261,13 @@ jobs:
           test -n "$version"
           root="$RUNNER_TEMP/pkgroot"
           plist="$RUNNER_TEMP/components.plist"
+          components="$RUNNER_TEMP/pkgcomponents"
+          resources="$RUNNER_TEMP/pkgresources"
+          distribution="$RUNNER_TEMP/distribution.xml"
           pkg="installer/Creme-$version-macOS.pkg"
-          mkdir -p "$root/Library/Audio/Plug-Ins/VST3" "$root/Library/Audio/Plug-Ins/Components" installer
+          rm -rf "$components" "$resources"
+          mkdir -p "$root/Library/Audio/Plug-Ins/VST3" "$root/Library/Audio/Plug-Ins/Components" installer \
+            "$components" "$resources"
           ditto build/Creme_artefacts/Release/VST3/Creme.vst3 "$root/Library/Audio/Plug-Ins/VST3/Creme.vst3"
           ditto build/Creme_artefacts/Release/AU/Creme.component "$root/Library/Audio/Plug-Ins/Components/Creme.component"
           codesign --verify --strict "$root/Library/Audio/Plug-Ins/VST3/Creme.vst3"
@@ -233,12 +300,50 @@ jobs:
           chmod 755 "$scripts/postinstall"
           cat "$scripts/postinstall"
 
+          # The component package (unsigned: the product archive around it is what is signed).
+          pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" \
+            --identifier com.anymeans.creme.pkg --version "$version" --install-location / "$components/Creme.pkg"
+
+          # The product archive: universal (Intel and Apple Silicon), from the build's minimum macOS on,
+          # with the privacy policy and the EULA as tools/render-legal.py wrote them.
+          minimum=$(sed -n 's/^set(CMAKE_OSX_DEPLOYMENT_TARGET "\([0-9.]*\)".*/\1/p' CMakeLists.txt)
+          test -n "$minimum"
+          if ! grep -q "<os-version min=\"$minimum\"/>" installer/macos/distribution.xml; then
+            echo "::error::installer/macos/distribution.xml must ask for macOS $minimum or later, the build's deployment target."
+            exit 1
+          fi
+          kbytes=$(du -sk "$root" | cut -f1)
+          sed -e "s/__VERSION__/$version/g" -e "s/__INSTALL_KBYTES__/$kbytes/g" \
+            installer/macos/distribution.xml > "$distribution"
+          if grep -q "__[A-Z_]*__" "$distribution"; then
+            echo "::error::A placeholder in installer/macos/distribution.xml was not filled in."
+            exit 1
+          fi
+          xmllint --noout "$distribution"
+          cp build/legal/EULA.html build/legal/PRIVACY.html "$resources/"
+
           signing=()
           if [ "$SIGNED" = "true" ]; then
-            signing=(--sign "Developer ID Installer: SELFIAT LLC (2UX2878V62)" --timestamp)
+            if [ -z "${MACOS_INSTALLER_IDENTITY:-}" ]; then
+              echo "::error::The Developer ID Installer identity was not passed on by the signing setup."
+              exit 1
+            fi
+            signing=(--sign "$MACOS_INSTALLER_IDENTITY" --timestamp)
           fi
-          pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" "${signing[@]}" \
-            --identifier com.anymeans.creme.pkg --version "$version" --install-location / "$pkg"
+          productbuild --distribution "$distribution" --resources "$resources" --package-path "$components" \
+            "${signing[@]}" "$pkg"
+
+          # What went in: the licence to agree to, the privacy policy, exactly as rendered.
+          expanded="$RUNNER_TEMP/pkg-expanded"
+          rm -rf "$expanded"
+          pkgutil --expand "$pkg" "$expanded"
+          test "$(xmllint --xpath 'string(/installer-gui-script/license/@file)' "$expanded/Distribution")" = EULA.html
+          test "$(xmllint --xpath 'string(/installer-gui-script/readme/@file)' "$expanded/Distribution")" = PRIVACY.html
+          for page in EULA.html PRIVACY.html; do
+            found=$(find "$expanded/Resources" -name "$page" | head -n 1)
+            test -n "$found"
+            cmp "$found" "build/legal/$page"
+          done
 
           if [ "$SIGNED" = "true" ]; then
             pkgutil --check-signature "$pkg"
@@ -307,6 +412,7 @@ jobs:
           export MSYS2_ARG_CONV_EXCL='*'
           "$iscc" "/DAppVersion=$version" \
             "/DSourceDir=$(cygpath -w "$GITHUB_WORKSPACE/build/Creme_artefacts/Release/VST3")" \
+            "/DLegalDir=$(cygpath -w "$GITHUB_WORKSPACE/build/legal")" \
             "/DOutputDir=$(cygpath -w "$GITHUB_WORKSPACE/installer-out")" \
             "$(cygpath -w "$GITHUB_WORKSPACE/installer/Creme.iss")"
           setup="installer-out/Creme-$version-Windows-Setup.exe"
@@ -317,6 +423,30 @@ jobs:
           installed="/c/Program Files/Common Files/VST3/Creme.vst3"
           test -f "$installed/Contents/x86_64-win/Creme.vst3"
           "./${{ matrix.pluginval_bin }}" --strictness-level 5 --validate-in-process --validate "$(cygpath -w "$installed")"
+          # The EULA, the privacy policy and the third-party notices, to read (the folder is named
+          # "Crème": matched with a pattern so that the accent does not depend on the shell's locale).
+          docs=("/c/Program Files/AnyMeans Audio/"Cr*me)
+          for file in "EULA.html" "Privacy Policy.html" "Third-Party Notices.html"; do
+            if [ ! -f "${docs[0]}/$file" ]; then
+              echo "::error::The installer did not install $file into C:\\Program Files\\AnyMeans Audio\\Crème."
+              exit 1
+            fi
+          done
+          ls -l "${docs[0]}"
+
+          # And the uninstaller takes all of it away again. (It hands over to a copy of itself and
+          # returns at once, so wait for the files to go.)
+          uninstaller=("/c/ProgramData/AnyMeans/"Cr*me/uninstall/unins000.exe)
+          test -f "${uninstaller[0]}"
+          "${uninstaller[0]}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          for _ in $(seq 1 30); do
+            if [ ! -e "$installed" ] && [ ! -e "${docs[0]}" ]; then break; fi
+            sleep 2
+          done
+          if [ -e "$installed" ] || [ -e "${docs[0]}" ]; then
+            echo "::error::The uninstaller left the plug-in or the documents behind."
+            exit 1
+          fi
 
       - name: Upload Windows installer
         if: runner.os == 'Windows'
@@ -384,6 +514,8 @@ jobs:
           **Manual install:** download \`Creme-VST3-macOS.zip\`, \`Creme-AU-macOS.zip\` or \`Creme-VST3-Windows.zip\`, unzip it and copy \`Creme.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\` (Windows: \`C:\\Program Files\\Common Files\\VST3\`), or \`Creme.component\` into \`~/Library/Audio/Plug-Ins/Components\`.
 
           Then rescan plug-ins in your DAW (Logic Pro and GarageBand: quit and reopen).
+
+          The installers show the End User Licence Agreement, which you must accept, and the privacy policy; each zip holds them too, with the third-party notices. Official downloads, the store and support: https://anymeansaudio.com
           EOF
 
           # Never take the existing download away before the new one is up: an existing

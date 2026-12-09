@@ -3,7 +3,7 @@
 ## Next session
 
 1. **Clickable zone labels.** Clicking CREAM sets the range to 4–16 kHz, and clicking AIR sets it to 10–20 kHz. Each click is one host gesture covering both parameters, so the host can undo it in one step. The work is already specified in the workflow script `creme-clickable-zones` and scheduled for Monday 16 November, 10 pm MST.
-2. **Licence activation.** In progress: the store exists (see docs/ACTIVATION.md for the signed-licence format the plug-in verifies; the store's maintainer adds the signature and publishes the public key). The plug-in side is being built; the lock is switched on once the public key is known.
+2. **Licence activation.** The store is live at `https://store.anymeansaudio.com`, the one address for every store call (activate, deactivate and the update check), and allows one machine per key. See docs/ACTIVATION.md for its replies and the signed-licence format the plug-in verifies; its public key is in `src/licensing/LicenseConfig.h`. The plug-in side is built, behind the `CREME_REQUIRE_ACTIVATION` build switch (off by default); the lock is switched on with it.
 
 ## Licence activation (reviewed brief)
 
@@ -33,6 +33,7 @@ The user received the brief from another AI assistant and asked for it to be che
   - **200 `{"ok": true, "activationToken": "…"}`:** store it as described under "Storage" and the plug-in is activated.
   - **200 with `ok` false, or JSON that cannot be read:** treat it as a server error (the original brief did not cover this).
   - **409:** show the server's error text, cut to a sane length. Add: "Deactivate it on the other computer, or contact support@anymeansaudio.com."
+    - The rule is one machine per key. The store's 409 text today is "This key is already active on another machine. Deactivate it there first (or write to support@anymeansaudio.com)." It already names the support address, so it is shown as it is and the advice is added only to a text that does not.
   - **403:** show "That key isn't valid for this product."
   - **400, 404, 429, 5xx and anything else** (also missing from the original brief):
     - Show "Something went wrong (code N). Try again, or contact support@anymeansaudio.com."
@@ -52,6 +53,7 @@ The user received the brief from another AI assistant and asked for it to be che
   - On failure, show the error and keep the plug-in activated.
 - **Constants.**
   - `SERVER_BASE_URL` and `PRODUCT_ID` go in one header, `src/licensing/LicenseConfig.h`, so they can be swapped at launch.
+    - Done: `serverBaseUrl` is `https://store.anymeansaudio.com` and `productId` is `prod_Ve87zT8mss1owN`.
   - The support e-mail goes in the same header.
 
 ### Correction the brief missed: the token must be checked
@@ -76,12 +78,12 @@ As written, "save the token and never ask again" means **any** file with **any**
 
 1. **Before activation the plug-in does not work.** It passes the audio through untouched and shows the key panel. There is no trial. ("Eventually all of the plugins will need to have an activation key to work.")
 2. **Not yet.** The plug-in is still in testing, so activation stays out of the builds for now. When it is built, it goes behind one build switch so test builds can run without a key.
-3. **The server does not exist yet.** It has to be built before the plug-in side can be finished, because the address, the replies and the token signing must match. One server should serve every AnyMeans plug-in, told apart by `productId`.
+3. **The server does not exist yet.** It has to be built before the plug-in side can be finished, because the address, the replies and the token signing must match. One server should serve every AnyMeans plug-in, told apart by `productId`. (Since built: the store at `https://store.anymeansaudio.com`.)
 4. **Support address:** `support@anymeansaudio.com` is correct.
 5. **No refunds on digital downloads**, so licences never need revoking and running fully offline after activation is fine.
 
 ### Still to do before launch
 
-- **Build the activation server** (activate, deactivate, signed tokens, a way to issue keys when someone buys).
+- ~~**Build the activation server**~~ (activate, deactivate, signed tokens, a way to issue keys when someone buys). Done: live at `https://store.anymeansaudio.com`, one machine per key.
 - **Privacy.** Add a line to the README and the activation panel saying what is sent: the key, an anonymous hashed machine ID and the product ID.
 - **JUCE licence for selling.** Under JUCE 8's Starter licence there is a revenue cap. Above it, a paid JUCE licence is needed. Check the current terms on juce.com before launch.
