@@ -238,8 +238,8 @@ CREME_TEST (updateNoticeHidesUnderTheHowToAndTheLicencePanels)
 
 CREME_TEST (updateNoticeCoversNoControlAtAnySize)
 {
-    for (const auto& [message, link] : { std::pair (juce::String ("null"), juce::String ("https://d.example.com/w.exe")),
-                                         std::pair (juce::String::repeatedString ("Long text ", 30), juce::String ("https://d.example.com/w.exe")),
+    for (const auto& [message, link] : { std::pair (juce::String ("null"), juce::String ("https://downloads.anymeansaudio.com/w.exe")),
+                                         std::pair (juce::String::repeatedString ("Long text ", 30), juce::String ("https://downloads.anymeansaudio.com/w.exe")),
                                          std::pair (juce::String ("Short"), juce::String()) })
     {
         World world;

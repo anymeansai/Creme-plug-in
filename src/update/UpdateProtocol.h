@@ -76,11 +76,18 @@ struct Answer
 */
 Answer interpretVersionReply (const Response&, Platform = thisPlatform());
 
-/** Whether a link from the store may be opened: https://, a host name (no user name or password in
-    it), at most maximumUrlLength characters, and only the characters a URL is made of (no spaces, no
-    control characters, no quotes, no backslashes, nothing outside ASCII), less '$' (a shell would
-    expand it: Linux opens links through /bin/sh) and '[' ']'; every '%' an escape of two hex digits,
-    and at most one '#'.
+/** Whether a link from the store may be opened: https://, a host name alone (no user name or
+    password, no port), at most maximumUrlLength characters, and only the characters a URL is made of
+    (no spaces, no control characters, no quotes, no backslashes, nothing outside ASCII), less '$' (a
+    shell would expand it: Linux opens links through /bin/sh) and '[' ']'; every '%' an escape of two
+    hex digits, and at most one '#'.
+
+    And it must go to one of AnyMeans's own places (licensing/LicenseConfig.h), nowhere else:
+    officialDomain (anymeansaudio.com) or any subdomain of it, any path; or officialReleasesHost
+    (github.com) with a path under officialReleasesPath, Crème's Releases page (that, then '/', '?',
+    '#' or the end), with no '%' and no "." or ".." segment in its path, so that a browser cannot
+    resolve it to another page on GitHub. The host and the Releases path are compared in any case
+    (of the letters A to Z, whatever the locale).
 */
 bool isSafeUrl (const juce::String&);
 

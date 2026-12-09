@@ -195,7 +195,7 @@ CREME_TEST (updateFailuresKeepWhatIsKnownAndNullClearsIt)
 {
     World w;
     const auto news = juce::String::fromUTF8 ("Big news: Cr\xc3\xa8me 2 is out.");
-    w.fetcher->push (storeReply ("2.0.0", "https://d.example.com/w.exe", "https://d.example.com/m.pkg",
+    w.fetcher->push (storeReply ("2.0.0", "https://downloads.anymeansaudio.com/w.exe", "https://dl.anymeansaudio.com/m.pkg",
                                  "https://anymeansaudio.com/creme", news));
 
     const auto checkOnce = [&] (const Response& reply)
@@ -559,6 +559,63 @@ CREME_TEST (updateKeepsTheOtherSettingsInTheFile)
     const auto rereadAgain = w.makeChecker();
     OpenEditor another (*rereadAgain);
     CHECK (! rereadAgain->getNotice().has_value());
+}
+
+CREME_TEST (updateNeverShowsOrOpensALinkToAnywhereButAnyMeans)
+{
+    World w;
+
+    // A store reply whose download goes elsewhere: Download opens the release's page, and only
+    // that is kept.
+    w.fetcher->push (storeReply ("2.0.0", "https://evil.example.com/Creme-2.0.0-Windows.exe",
+                                 "https://dl.anymeansaudio.com/Creme-2.0.0-macOS.pkg", "https://anymeansaudio.com/creme"));
+
+    {
+        const auto checker = w.makeChecker();
+        OpenEditor editor (*checker);
+        CHECK (pumpUntil ([&] { return checker->getNotice().has_value(); }));
+        CHECK (checker->getNotice()->link == "https://anymeansaudio.com/creme");
+        CHECK (checker->openLink());
+        CHECK (w.opened->size() == 1 && w.opened->front() == "https://anymeansaudio.com/creme");
+    }
+
+    CHECK (w.stored ("updateDownloadUrl").isEmpty());
+    CHECK (w.stored ("updateNotesUrl") == "https://anymeansaudio.com/creme");
+
+    // Links to elsewhere written into the settings file (by an older Crème, or by hand) are checked
+    // again when read back: one that goes elsewhere is neither shown nor opened.
+    const auto writeLinks = [&] (const char* download, const char* notes)
+    {
+        juce::PropertiesFile file (w.settingsFile(), creme::settings::fileOptions());
+        file.setValue ("updateVersion", "9.0.0");
+        file.setValue ("updateDownloadUrl", download);
+        file.setValue ("updateNotesUrl", notes);
+        CHECK (file.save());
+    };
+
+    w.opened->clear();
+    writeLinks ("https://evil.example.com/Creme-9.0.0-Windows.exe", "https://anymeansaudio.com/creme");
+
+    {
+        const auto checker = w.makeChecker();
+        OpenEditor editor (*checker);
+        CHECK (checker->getNotice().has_value() && checker->getNotice()->version == "9.0.0");
+        CHECK (checker->getNotice()->link == "https://anymeansaudio.com/creme");
+        CHECK (checker->openLink());
+        CHECK (w.opened->size() == 1 && w.opened->front() == "https://anymeansaudio.com/creme");
+    }
+
+    w.opened->clear();
+    writeLinks ("https://anymeansaudio.com.evil.com/Creme.exe", "https://github.com/anymeansai/Creme-plug-in/releases/../../evil");
+
+    {
+        const auto checker = w.makeChecker();
+        OpenEditor editor (*checker);
+        CHECK (checker->getNotice().has_value() && checker->getNotice()->version == "9.0.0");
+        CHECK (checker->getNotice()->link.isEmpty());
+        CHECK (! checker->openLink());
+        CHECK (w.opened->empty());
+    }
 }
 
 CREME_TEST (updateOpensOnlyTheNoticesSafeLink)
